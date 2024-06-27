@@ -8,6 +8,23 @@ class _Product:
             setattr(self, key, value)
             
     def stepin(self):
+        """
+        Retrieves more detail of a specific item if available.
+
+        Returns:
+            dict: A dictionary where keys are item names and values are `_Product` instances.
+                Each `_Product` instance contains the following attributes:
+                - youtube_link (str)
+                - item_content_type (str)
+                - publishers (str)
+                - developers (str)
+                - image (str)
+                - Title (str)
+                
+            Example Usage:
+                bundles = humblebundle.get.bundles('games')
+                print(bundles['bundlename'].stepin())
+        """
         response = _bundle_items(self.product_url)
         return response
         
@@ -60,6 +77,13 @@ def bundles(bundles: List[str]) -> Dict[str, _Product]:
         Example Usage:
         bundles = humblebundle.get.bundles('games')
         print(bundles['bundlename'].product_url)
+        
+    Functions:
+        stepin(): Retrieves more detail of a specific item if available.
+        
+        Example Usage:
+            bundles = humblebundle.get.bundles('games')
+            print(bundles['bundlename'].stepin())
     """
     for bundle in bundles:
         bundle = bundle.lower()
@@ -110,8 +134,8 @@ def choices(month: str, year: int) -> Dict[str, _Product]:
             - delivery_methods (List[str])
             
         Example Usage:
-        games = humblebundle.get.choices('january',2024)
-        print(games['gameename'].product_url)
+            games = humblebundle.get.choices('january',2024)
+            print(games['gameename'].product_url)
     """
     url = f"https://www.humblebundle.com/membership/{month}-{year}"
     data = _get_choice(month, year) or {}
