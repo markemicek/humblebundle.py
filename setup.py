@@ -4,7 +4,7 @@ import os
 
 here = os.path.abspath(os.path.dirname(__file__))
 
-VERSION = '0.0.37'
+VERSION = '0.1.0'
 DESCRIPTION = 'HumbleBundle.com unofficial web interaction.'
 LONG_DESCRIPTION = 'A package that allows you to interact with HumbleBundle.com to pull retrieve data such as bundles, humble choice, etc.'
 
@@ -21,7 +21,7 @@ setup(
     install_requires=['requests'],
     keywords=['python', 'humblebundle', 'games', 'webapi'],
     classifiers=[
-        "Development Status :: 1 - Planning",
+        "Development Status :: 3 - Alpha",
         "Intended Audience :: Developers",
         "Programming Language :: Python :: 3",
         "Operating System :: Unix",
