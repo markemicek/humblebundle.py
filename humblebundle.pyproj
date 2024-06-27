@@ -24,6 +24,7 @@
   <ItemGroup>
     <Compile Include="humblebundle\api.py" />
     <Compile Include="humblebundle\build_objects.py" />
+    <Compile Include="test.py" />
     <Compile Include="setup.py" />
     <Compile Include="humblebundle\__init__.py" />
     <Compile Include="humblebundle\__main__.py" />
