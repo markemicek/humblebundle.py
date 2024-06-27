@@ -4,10 +4,7 @@ import os
 
 here = os.path.abspath(os.path.dirname(__file__))
 
-with codecs.open(os.path.join(here, "README.md"), encoding="utf-8") as fh:
-    long_description = "\n" + fh.read()
-
-VERSION = '0.0.30'
+VERSION = '0.0.32'
 DESCRIPTION = 'HumbleBundle.com unofficial web interaction.'
 LONG_DESCRIPTION = 'A package that allows you to interact with HumbleBundle.com to pull retrieve data such as bundles, humble choice, etc.'
 
@@ -19,7 +16,7 @@ setup(
     #author_email="<mail@gmail.com>",
     description=DESCRIPTION,
     long_description_content_type="text/markdown",
-    long_description=long_description,
+    long_description=LONG_DESCRIPTION,
     packages=find_packages(),
     install_requires=['requests'],
     keywords=['python', 'humblebundle', 'games', 'webapi'],

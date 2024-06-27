@@ -23,7 +23,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="humblebundle\api.py" />
-    <Compile Include="humblebundle\build_objects.py" />
+    <Compile Include="humblebundle\get.py" />
     <Compile Include="setup.py" />
     <Compile Include="humblebundle\__init__.py" />
     <Compile Include="humblebundle\__main__.py" />
