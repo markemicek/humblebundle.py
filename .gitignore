@@ -366,3 +366,4 @@ FodyWeavers.xsd
 dist/
 build/
 humblebundle.py.egg-info/
+setup.py
