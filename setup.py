@@ -4,7 +4,7 @@ import os
 
 here = os.path.abspath(os.path.dirname(__file__))
 
-VERSION = '0.0.32'
+VERSION = '0.0.37'
 DESCRIPTION = 'HumbleBundle.com unofficial web interaction.'
 LONG_DESCRIPTION = 'A package that allows you to interact with HumbleBundle.com to pull retrieve data such as bundles, humble choice, etc.'
 
