@@ -1,0 +1,135 @@
+[build-system]
+requires = ["setuptools>=65", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "humblebundle.py"
+description = "Unofficial, typed Python client for humblebundle.com"
+readme = "README.md"
+requires-python = ">=3.10"
+dynamic = ["version"]
+authors = [{ name = "ghostapps" }]
+keywords = ["humblebundle", "humble-choice", "bundles", "games", "scraper", "api", "client"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Games/Entertainment",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+  "Typing :: Typed",
+]
+dependencies = ["requests>=2.28"]
+
+# PEP 639 (`license = "MIT"`) needs setuptools >= 77; the table form keeps the
+# release pipeline on this machine (setuptools 65) working.
+license = { file = "LICENSE.txt" }
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8",
+  "pytest-cov>=5",
+  "mypy>=1.11",
+  "ruff>=0.6",
+]
+
+[project.scripts]
+humblebundle = "humblebundle.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/markemicek/humblebundle.py"
+Source = "https://github.com/markemicek/humblebundle.py"
+Issues = "https://github.com/markemicek/humblebundle.py/issues"
+Changelog = "https://github.com/markemicek/humblebundle.py/blob/main/CHANGELOG.md"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.dynamic]
+version = { attr = "humblebundle.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["humblebundle*"]
+exclude = ["tests*", "docs*"]
+
+[tool.setuptools.package-data]
+humblebundle = ["py.typed"]
+
+# --- tooling ----------------------------------------------------------------
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+filterwarnings = [
+  "error::DeprecationWarning:humblebundle.*",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["humblebundle"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_lines = [
+  "pragma: no cover",
+  "if __name__ == .__main__.:",
+  "raise NotImplementedError",
+]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["humblebundle", "tests"]
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+no_implicit_optional = true
+check_untyped_defs = true
+strict_equality = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+show_error_codes = true
+ignore_missing_imports = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["humblebundle", "tests"]
+
+[tool.ruff.lint]
+select = [
+  "E",   # pycodestyle errors
+  "W",   # pycodestyle warnings
+  "F",   # pyflakes
+  "I",   # isort
+  "B",   # flake8-bugbear
+  "UP",  # pyupgrade
+  "C4",  # flake8-comprehensions
+  "SIM", # flake8-simplify
+  "TID", # flake8-tidy-imports
+  "RUF", # ruff-specific rules
+]
+ignore = [
+  "RUF001", # ambiguous unicode in strings (em dash / ellipsis used deliberately)
+  "RUF002", # ambiguous unicode in docstrings
+  "RUF003", # ambiguous unicode in comments
+  "RUF012", # mutable class attributes (dataclasses declare them explicitly)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011"]
+
+[[tool.mypy.overrides]]
+module = ["test_*", "conftest"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+check_untyped_defs = true
+
+[tool.ruff.lint.isort]
+known-first-party = ["humblebundle"]

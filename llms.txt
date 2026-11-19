@@ -1,0 +1,204 @@
+# humblebundle.py — machine-readable summary
+
+> Unofficial Python client for humblebundle.com. Typed, immutable results.
+> Audience: LLM agents and code generators. Human docs: README.md.
+
+## Install
+
+```
+pip install humblebundle.py   # Python >= 3.10, requires "requests"
+```
+
+## Import surface
+
+```python
+import humblebundle
+from humblebundle import (
+    HumbleBundleClient, AsyncHumbleBundleClient,
+    Bundle, BundleItem, ChoiceGame, HumbleChoice, Tier, Money, ProductCollection,
+    Category,
+    HumbleBundleError, FetchError, RateLimitError, PageDataError,
+    BundleNotFoundError, AuthenticationError,
+    configure_logging, silence, describe_models,
+    bundles, bundle, items, choices,            # module-level convenience functions
+)
+```
+
+`humblebundle.__version__` is the installed version.
+
+## Canonical usage
+
+```python
+from humblebundle import HumbleBundleClient
+
+client = HumbleBundleClient()        # or HumbleBundleClient(timeout=10, retries=2)
+bundles = client.bundles("games")    # ProductCollection[Bundle], keyed by product key
+bundle  = client.bundle("survival-fittest")   # Bundle with .tiers populated
+items   = client.items("survival-fittest")    # ProductCollection[BundleItem]
+choice  = client.choices()                    # HumbleChoice (Mapping[str, ChoiceGame])
+```
+
+All four calls accept/return synchronous values. Wrap with
+`AsyncHumbleBundleClient` for `asyncio`. All raise subclasses of
+`HumbleBundleError`; no function returns `None` on failure.
+
+## Signatures
+
+```python
+HumbleBundleClient(
+    *, timeout: float = 30.0, retries: int = 3, user_agent: str | None = None,
+    session: requests.Session | None = None, source: HtmlSource | None = None,
+    base_url: str = "https://www.humblebundle.com",
+)
+
+client.bundles(categories: Category | str | Iterable[Category | str] | None = None)
+    -> ProductCollection[Bundle]
+client.bundle(slug_or_url: str) -> Bundle
+client.items(bundle_or_slug: Bundle | str) -> ProductCollection[BundleItem]
+client.choices(month: str | None = None, year: int | None = None) -> HumbleChoice
+client.login(username, password, *, authy_token=None, recaptcha_challenge=None,
+             recaptcha_response=None) -> None
+client.close() -> None          # also via `with HumbleBundleClient() as client:`
+```
+
+`categories`: `"games"` (default), `"books"`, `"software"`, `"bundles"`,
+`"all"`. Unknown values raise `ValueError`.
+
+`slug_or_url`: `"survival-fittest"`, `"/games/survival-fittest"`,
+`"books/some-bundle"`, or a full URL.
+
+## Return types — field reference
+
+`ProductCollection[P]` is an immutable `Mapping[str, P]`:
+`len()`, `[key]`, iteration over keys, `.values()`, `.items()`,
+`dict(collection)`, `.first`, `.titles` (`{key: title}`), `.search(text)`,
+`.to_dict(include_raw=False)`.
+
+### `Bundle` (subclass of `Product`)
+
+| field | type |
+| --- | --- |
+| `key` | `str` (stable product key) |
+| `name` | `str` (alias of `key`) |
+| `title` | `str \| None` |
+| `url`, `product_url` | `str \| None` (absolute) |
+| `slug`, `category`, `product_type` | `str \| None` |
+| `description`, `headline` | `str \| None` |
+| `bundle_types` | `tuple[str, ...]` |
+| `logo_image_url`, `thumbnail`, `title_image_url` | `str \| None` |
+| `items_count` | `int \| None` |
+| `included_item_titles` (alias `highlights`) | `tuple[str, ...]` |
+| `price`, `base_price`, `retail_value` | `Money \| None` |
+| `on_sale` | `bool \| None` |
+| `platforms`, `delivery_methods` | `tuple[str, ...]` |
+| `start_date`, `end_date` | `datetime \| None` (UTC-aware) |
+| `num_sold` (alias `bundles_sold`) | `int \| None` |
+| `tiers` | `tuple[Tier, ...]` (empty unless loaded via `client.bundle`) |
+| `raw` | `Mapping` source payload |
+
+Methods/properties: `items() -> ProductCollection[BundleItem]`,
+`supports(platform) -> bool`, `is_expired -> bool | None`,
+`currency -> str | None`, `stepin()` (deprecated alias of `items()`),
+`to_dict(include_raw=False)`, `keys()`, `get(name, default)`.
+
+### `BundleItem`
+
+`key`, `title`, `description`, `image`, `thumbnail`, `msrp: Money|None`,
+`developers: tuple[str,...]`, `publishers: tuple[str,...]`,
+`delivery_methods`, `platforms`, `item_content_type`, `media: tuple[str,...]`,
+`carousel`, `tpkd_skus`, `tier_key`, `tier_sku`, `currency`, `raw`.
+
+### `Tier`
+
+`key`, `name`, `price: Money|None`, `items: tuple[BundleItem,...]`, `raw`.
+
+### `ChoiceGame`
+
+`key`, `title`, `description`, `thumbnail`, `price: Money|None`,
+`developers`, `genres`, `delivery_methods`, `platforms`, `media`,
+`product_url`, `parent_url`, `product_type`, `end_date`, `on_sale`,
+`currency`, `raw`.
+
+### `HumbleChoice` (a `Mapping[str, ChoiceGame]`)
+
+`month: str|None`, `year: int|None`, `url: str|None`,
+`games: Mapping[str, ChoiceGame]`, `raw`.
+`to_dict(include_raw=False)` returns
+`{"month", "year", "url", "games": {key: ChoiceGame dict}}`.
+
+### `Money`
+
+`amount: float|None`, `currency: str|None`; `float(money)`, `str(money)`
+(`"19.50 USD"`), `bool(money)`, `to_dict() -> {"amount", "currency"}`,
+`Money.from_payload(anything)`.
+
+## JSON
+
+`product.to_dict()` is JSON-serialisable: `Money` → `{"amount", "currency"}`,
+`datetime` → ISO-8601 string, tuples → lists, nested models → dicts.
+`to_dict(include_raw=True)` adds the untouched payload.
+`humblebundle.describe_models()` returns the full schema as a dict; on the CLI,
+`humblebundle schema` prints it as JSON.
+
+## CLI
+
+```
+humblebundle bundles [CATEGORY ...] [--json] [--fields a,b] [--limit N] [--raw]
+humblebundle bundle SLUG [--items] [same output options]
+humblebundle items SLUG [same output options]
+humblebundle choices [--month M] [--year Y] [same output options]
+humblebundle schema [--indent N]
+humblebundle --version | -v/--verbose | --timeout SECONDS
+```
+
+`--json` prints `{product_key: {...}}` (or the `HumbleChoice` dict). Without
+`--json`, a table is printed. Exit codes: `0` success, `1` library error
+(message on stderr), `2` bad usage. `python -m humblebundle` is equivalent.
+
+## Errors
+
+| exception | meaning |
+| --- | --- |
+| `HumbleBundleError` | base class for everything below |
+| `FetchError` | connection error, timeout, or HTTP status ≥ 400 (`status_code`, `url`) |
+| `RateLimitError` | HTTP 429 persisted after retries (`status_code`, `url`) |
+| `PageDataError` | page fetched but expected data missing (site changed) |
+| `BundleNotFoundError` | bundle page exposed no bundle detail data |
+| `AuthenticationError` | login rejected / captcha or 2FA required |
+
+Retries (default 3) apply to connection errors and HTTP 429/500/502/503/504 with
+exponential backoff and `Retry-After` support.
+
+## Guidance for agents
+
+1. Prefer `client.items(bundle)` over `client.items(slug)` when you already have
+   a `Bundle` from `client.bundle(...)` — it reuses the parsed tiers and makes no
+   second request.
+2. Never assume `price` is a float. Use `price.amount` and `price.currency`.
+3. Call `to_dict()` before JSON-encoding models; models are not dicts.
+4. Treat `PageDataError` as "upstream layout changed", not as a user error.
+5. Reuse a single `HumbleBundleClient` for multiple calls; creating one per call
+   discards the connection pool and increases the chance of rate limiting.
+6. Public data only — no login is required for `bundles`, `bundle`, `items` or
+   `choices`.
+7. Run `humblebundle schema` to refresh field knowledge instead of guessing.
+
+## Source layout
+
+```
+humblebundle/
+  __init__.py    public exports, version, NullHandler
+  client.py      HumbleBundleClient, AsyncHumbleBundleClient
+  models.py      Bundle, BundleItem, ChoiceGame, Tier, Money, HumbleChoice,
+                 ProductCollection, Category, describe_models
+  get.py         module-level helpers on a per-thread default client
+  cli.py         argparse CLI (also `python -m humblebundle`)
+  logger.py      configure_logging / silence / get_logger
+  exceptions.py  error hierarchy
+  _http.py       requests transport: retries, backoff, timeout
+  _parser.py     locate feed/tiers/products blocks in page data
+  _rsc.py        Next.js React Server Components payload reader
+  _values.py     URL/date/list normalisation helpers
+  py.typed       PEP 561 marker
+tests/           hermetic pytest suite (no network)
+```

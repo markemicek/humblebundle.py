@@ -22,22 +22,34 @@
     <EnableUnmanagedDebugging>false</EnableUnmanagedDebugging>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="humblebundle\api.py" />
-    <Compile Include="humblebundle\get.py" />
-    <Compile Include="humblebundle\_get.py" />
-    <Compile Include="humblebundle\logger.py" />
-    <Compile Include="setup.py" />
     <Compile Include="humblebundle\__init__.py" />
     <Compile Include="humblebundle\__main__.py" />
+    <Compile Include="humblebundle\_http.py" />
+    <Compile Include="humblebundle\_parser.py" />
+    <Compile Include="humblebundle\_rsc.py" />
+    <Compile Include="humblebundle\_values.py" />
+    <Compile Include="humblebundle\cli.py" />
+    <Compile Include="humblebundle\client.py" />
+    <Compile Include="humblebundle\exceptions.py" />
+    <Compile Include="humblebundle\get.py" />
+    <Compile Include="humblebundle\logger.py" />
+    <Compile Include="humblebundle\models.py" />
+    <Compile Include="setup.py" />
   </ItemGroup>
   <ItemGroup>
     <InterpreterReference Include="Global|VisualStudio|ml" />
   </ItemGroup>
   <ItemGroup>
+    <Content Include="pyproject.toml" />
     <Content Include="requirements.txt" />
+    <Content Include="README.md" />
+    <Content Include="llms.txt" />
+    <Content Include="humblebundle\py.typed" />
   </ItemGroup>
   <ItemGroup>
     <Folder Include="humblebundle\" />
+    <Folder Include="tests\" />
+    <Folder Include="docs\" />
   </ItemGroup>
   <Import Project="$(MSBuildExtensionsPath32)\Microsoft\VisualStudio\v$(VisualStudioVersion)\Python Tools\Microsoft.PythonTools.targets" />
   <!-- Uncomment the CoreCompile target to enable the Build command in

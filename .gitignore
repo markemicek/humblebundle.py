@@ -367,3 +367,11 @@ dist/
 build/
 humblebundle.py.egg-info/
 setup.py
+# Python tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/

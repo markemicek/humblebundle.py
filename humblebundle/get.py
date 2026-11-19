@@ -1,20 +1,94 @@
-"""
-HumbleBundle Unofficial Client
+"""Module-level convenience functions backed by a shared client.
 
-This package provides a client interface to interact with the HumbleBundle
-website. It retrieves bundle listings, the items inside a bundle, and the
-current month's Humble Choice games.
+These functions exist for short scripts and interactive use::
 
-Modules:
-    get: Bundle and Humble Choice helpers.
-
-Usage:
     import humblebundle
 
-    bundles = humblebundle.get.bundles(['games'])
-    items = bundles['survivalfittest_bundle'].stepin()
-    choices = humblebundle.get.choices()
-"""
-from ._get import bundle, bundles, choices
+    for bundle in humblebundle.bundles("games").values():
+        print(bundle.title, bundle.price)
 
-__all__ = ["bundles", "bundle", "choices"]
+    items = humblebundle.items("survival-fittest")
+
+For anything longer-lived -- a service, a job that makes many requests, or code
+that needs a custom timeout/session -- create a
+:class:`humblebundle.HumbleBundleClient` instead.
+
+The shared client is stored per thread, so concurrent threads do not race on a
+single :class:`requests.Session`. Use :func:`set_default_client` to install a
+pre-configured client for the current thread.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Iterable
+
+from .client import HumbleBundleClient
+from .models import Bundle, BundleItem, Category, HumbleChoice, ProductCollection
+
+__all__ = [
+    "bundle",
+    "bundles",
+    "choices",
+    "default_client",
+    "items",
+    "reset_default_client",
+    "set_default_client",
+]
+
+_local = threading.local()
+
+
+def default_client() -> HumbleBundleClient:
+    """Return the client used by the module-level helpers in this thread.
+
+    A client is created on first use. It is never closed automatically; call
+    :func:`reset_default_client` (which closes it) when you are done.
+
+    Returns:
+        The thread's shared :class:`HumbleBundleClient`.
+    """
+    client = getattr(_local, "client", None)
+    if client is None:
+        client = HumbleBundleClient()
+        _local.client = client
+    return client
+
+
+def set_default_client(client: HumbleBundleClient) -> None:
+    """Use ``client`` for the module-level helpers in the current thread.
+
+    Args:
+        client: The client to install. It is not closed by this function.
+    """
+    _local.client = client
+
+
+def reset_default_client() -> None:
+    """Close and forget the current thread's shared client."""
+    client = getattr(_local, "client", None)
+    if client is not None:
+        client.close()
+    _local.client = None
+
+
+def bundles(
+    categories: Category | str | Iterable[Category | str] | None = None,
+) -> ProductCollection[Bundle]:
+    """Return live bundles. See :meth:`HumbleBundleClient.bundles`."""
+    return default_client().bundles(categories)
+
+
+def bundle(slug_or_url: str) -> Bundle:
+    """Return one bundle. See :meth:`HumbleBundleClient.bundle`."""
+    return default_client().bundle(slug_or_url)
+
+
+def items(bundle_or_slug: Bundle | str) -> ProductCollection[BundleItem]:
+    """Return the items in a bundle. See :meth:`HumbleBundleClient.items`."""
+    return default_client().items(bundle_or_slug)
+
+
+def choices(month: str | None = None, year: int | None = None) -> HumbleChoice:
+    """Return this month's Humble Choice. See :meth:`HumbleBundleClient.choices`."""
+    return default_client().choices(month, year)

@@ -1,7 +1,8 @@
 """
 Build the release artifacts so PyPI accepts them.
 
-Two quirks on this machine make a plain ``setup.py sdist bdist_wheel`` unusable:
+Project metadata lives in ``pyproject.toml`` (``setup.py`` is now a shim), but
+two quirks on this machine still make a plain ``python -m build`` unusable:
 
 * setuptools 84 (in the InferenceAPI env) writes ``Metadata-Version: 2.4``,
   which the installed twine/pkginfo cannot parse;
@@ -11,6 +12,9 @@ Two quirks on this machine make a plain ``setup.py sdist bdist_wheel`` unusable:
 
 So: build with setuptools 65, then rename the artifacts (and the wheel's
 ``.dist-info`` directory / ``RECORD`` entries) to the normalized name.
+
+If a modern build backend is available, ``python -m build`` produces correctly
+normalized artifacts on its own and this script can be retired.
 
 Usage:
     python build_release.py
