@@ -1,15 +1,20 @@
 """
 HumbleBundle Unofficial Client
 
-This package provides a client interface to interact with the HumbleBundle website.
-It includes functionalities to retrieve bundle information and choice options for specific months and years.
+This package provides a client interface to interact with the HumbleBundle
+website. It retrieves bundle listings, the items inside a bundle, and the
+current month's Humble Choice games.
 
 Modules:
-    get: Contains low-level functions for making web requests.
+    get: Bundle and Humble Choice helpers.
 
 Usage:
     import humblebundle
-    bundles = humblebundle.bundles(['bundle_name'])
-    choices = humblebundle.choices('january', 2023)
+
+    bundles = humblebundle.get.bundles(['games'])
+    items = bundles['survivalfittest_bundle'].stepin()
+    choices = humblebundle.get.choices()
 """
-from ._get import choices, bundles
+from ._get import bundle, bundles, choices
+
+__all__ = ["bundles", "bundle", "choices"]
