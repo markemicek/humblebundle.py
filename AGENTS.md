@@ -20,11 +20,13 @@ It reads public page data only. Runtime code lives in `humblebundle/`, tests in
    * `_rsc.py` — Next.js flight payload → plain Python values. No Humble-specific
      knowledge, no model imports.
    * `_parser.py` — locate the blocks (`feedItems`, `tiers.bundleItems`,
-     `subscriptionProducts`) inside resolved rows.
+     `subscriptionProducts`, `storeLayout`, `products` + `pagination`) inside
+     resolved rows.
    * `models.py` — typed, frozen value objects and their `from_*` constructors.
    * `client.py` — orchestration of transport + parser + models. No parsing or
      URL/anomaly logic inline.
-   * `_http.py` — transport concerns only (headers, timeout, retries, errors).
+   * `_http.py` — transport concerns only (headers, timeout, retries, cookies,
+     errors).
 3. **Models are frozen dataclasses with `slots=True` and `kw_only=True`.**
    Fields must be declared at class level, typed, and carry
    `metadata={"doc": "..."}`, because `describe_models()` (and therefore
@@ -46,11 +48,22 @@ It reads public page data only. Runtime code lives in `humblebundle/`, tests in
    `Bundle.stepin()` are part of the public contract. Deprecate before removing.
 9. **Python floor is 3.10** (`pyproject.toml`). Keep annotations PEP 604 style
    (`str | None`) with `from __future__ import annotations`.
+10. **Store search is a POST, not a GET.** It goes through
+    `HttpClient.post_text()` (multipart, written with `http.client` because
+    Cloudflare rejects `requests`/`urllib3` on that endpoint) and needs the
+    Next.js server-action id from `_parser.search_action_from_script()`. Never
+    "fix" this by switching the search call back to `requests`; check the live
+    site first and keep the id cache/override (`store_search_action=`).
+11. **Age gates are answered with a cookie**
+    (`HttpClient.set_cookie("age_gate_verified_birthdate", ...)`), then the page
+    is re-fetched. Tests must cover both the unlocked page and the
+    `AgeVerificationError` path.
 
 ## When the site changes
 
-Symptoms: `PageDataError` / `BundleNotFoundError` in production, or fixtures no
-longer resembling real HTML. Then:
+Symptoms: `PageDataError` / `BundleNotFoundError` / `StoreProductNotFoundError`
+in production, a 403 on store search, or fixtures no longer resembling real
+HTML. Then:
 
 1. Add a *fixture-first* test that reproduces the new payload in
    `tests/conftest.py` style (synthetic HTML with `self.__next_f.push`).

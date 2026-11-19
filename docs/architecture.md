@@ -6,7 +6,7 @@ one way, and each stage is testable in isolation.
 ```mermaid
 flowchart TD
     subgraph transport
-        HTTP[_http.HttpClient<br/>timeout · retries · backoff]
+        HTTP[_http.HttpClient<br/>timeout · retries · backoff<br/>GET via requests · POST via http.client]
     end
     subgraph decode
         RSC1[_rsc.extract_flight<br/>HTML → flight stream]
@@ -14,10 +14,10 @@ flowchart TD
         RSC3[_rsc.resolve<br/>$refs → plain values]
     end
     subgraph locate
-        P[_parser<br/>feedItems · tiers.bundleItems<br/>subscriptionProducts]
+        P[_parser<br/>feedItems · tiers.bundleItems<br/>subscriptionProducts · storeLayout<br/>products · pagination]
     end
     subgraph model
-        M[models<br/>Bundle · BundleItem · ChoiceGame<br/>Tier · Money · HumbleChoice]
+        M[models<br/>Bundle · BundleItem · ChoiceGame<br/>Tier · Money · HumbleChoice<br/>Store · StoreProduct · StoreSearch]
         C[ProductCollection]
     end
     API[client.HumbleBundleClient]
@@ -31,9 +31,9 @@ flowchart TD
 
 | Module | Responsibility | Knows about |
 | --- | --- | --- |
-| `_http.py` | Transport: headers, timeout, retries, `Retry-After`, error translation | `requests`, `FetchError` |
+| `_http.py` | Transport: headers, timeout, retries, `Retry-After`, error translation, cookies | `requests`, `http.client`, `FetchError` |
 | `_rsc.py` | Next.js React Server Components payload: extract, split, resolve references | Nothing Humble-specific |
-| `_parser.py` | Find the block we need inside resolved rows | Block shapes (`feedItems`, `tiers`, `subscriptionProducts`) |
+| `_parser.py` | Find the block we need inside resolved rows | Block shapes (`feedItems`, `tiers`, `subscriptionProducts`, `storeLayout`, `products`, `pagination`) |
 | `_values.py` | Normalise URLs, ISO-8601 timestamps, `[{name}]` lists, media carousels | Nothing |
 | `models.py` | Frozen value objects and their `from_*` constructors | `_values` |
 | `client.py` | Public API: orchestrate transport → parser → models | Everything above |
@@ -79,6 +79,31 @@ Keeping them apart means:
 
 `Bundle` holds a private `_client` reference so `bundle.items()` can reuse the
 parsed tiers. It is excluded from `keys()`, `to_dict()` and `repr()`.
+`StoreSearch` holds the same reference so `next_page()` can fetch the next page
+with the same filters and transport.
+
+## Why store search does not use `requests`
+
+Store pages are ordinary GETs — they are Next.js pages like every other page, so
+they flow through `_http`, `_rsc`, `_parser` and `models` unchanged.
+
+Search is different. The site answers it through a Next.js *server action*: a
+multipart POST to `/search` carrying a build-specific action id and ordered
+fields (`_1_query`, `_1_page`, `_1_hitsPerPage`, optional `_1_filters` and
+`_1_sort`, then the React `0` state field). Cloudflare returns `403` for that
+endpoint when the request comes from `requests`/`urllib3`, and `200` for the
+same bytes sent over `http.client`. `HttpClient.post_text()` therefore builds
+the multipart body itself and writes it with `http.client`, while `get_text()`
+keeps using the pooled `requests.Session` (cookies, retries, `Retry-After`).
+
+The action id changes when Humble ships a new build. `_parser.script_paths()`
+lists the JavaScript chunks, `search_action_from_script()` pulls the id next to
+`searchProducts`, and the client caches it — `store_search_action=` overrides it
+when discovery fails.
+
+Age gating is handled in the client rather than in the parser: `_parser.is_age_gate()`
+recognises the birthday form, `HttpClient.set_cookie()` records
+`age_gate_verified_birthdate`, and the page is fetched again.
 
 ## Error policy
 
@@ -88,7 +113,8 @@ parsed tiers. It is excluded from `keys()`, `to_dict()` and `repr()`.
 | HTTP 4xx/5xx (except 429 after retries) | `FetchError(status_code=...)` |
 | HTTP 429 after retries | `RateLimitError` |
 | HTML without an RSC payload | `PageDataError` |
-| Payload without the expected block | `PageDataError` (bundle page: `BundleNotFoundError`) |
+| Payload without the expected block | `PageDataError` (bundle page: `BundleNotFoundError`, store page: `StoreProductNotFoundError`) |
+| Age gate that could not be answered | `AgeVerificationError` |
 | Login rejected / captcha / 2FA needed | `AuthenticationError` |
 
 Errors are never swallowed. The pre-1.0 `logger.Logger` decorator that caught
@@ -104,5 +130,8 @@ every exception and returned `None` has been removed.
 * `tests/test_models.py`, `tests/test_cli.py`, `tests/test_get.py`,
   `tests/test_values_logging.py` — models, argument handling, output formats,
   helper wiring and logging.
+* `tests/test_store.py` — store landing/sections, product detail, price/SKU
+  matching, age gate, search action discovery, paging and filters, against
+  synthetic pages plus a fake transport with `post_text`/`set_cookie`.
 
 No test touches the network; CI therefore cannot be flaky because of the site.

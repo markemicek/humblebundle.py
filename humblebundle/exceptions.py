@@ -17,18 +17,22 @@ The hierarchy is intentionally flat:
         ``RateLimitError``
     ``PageDataError``
         ``BundleNotFoundError``
+        ``StoreProductNotFoundError``
+    ``AgeVerificationError``
     ``AuthenticationError``
 """
 
 from __future__ import annotations
 
 __all__ = [
+    "AgeVerificationError",
     "AuthenticationError",
     "BundleNotFoundError",
     "FetchError",
     "HumbleBundleError",
     "PageDataError",
     "RateLimitError",
+    "StoreProductNotFoundError",
 ]
 
 
@@ -73,6 +77,20 @@ class PageDataError(HumbleBundleError):
 
 class BundleNotFoundError(PageDataError):
     """The requested bundle page did not expose bundle detail data."""
+
+
+class StoreProductNotFoundError(PageDataError):
+    """The requested store page did not expose store product data."""
+
+
+class AgeVerificationError(HumbleBundleError):
+    """A store page is age-gated and no birthdate could be supplied.
+
+    Humble Bundle hides adult store products behind a birthday check. The
+    client answers it automatically when ``age_gate_birthdate`` is configured;
+    this error means the check is still in the way (for example because a
+    custom ``source`` cannot store cookies).
+    """
 
 
 class AuthenticationError(HumbleBundleError):

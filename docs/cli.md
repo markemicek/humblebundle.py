@@ -67,6 +67,52 @@ humblebundle choices
 humblebundle choices --json --fields title,price,developers
 ```
 
+### `store [PATH] [-s SECTION]`
+
+List the products of a store page. `PATH` defaults to `store`; it may also be a
+promotion or category path (`store/page/summer-sale`) or a full URL. `--section`
+keeps a single section, by key or title; an unknown section fails with the list
+of available keys.
+
+```bash
+humblebundle store
+humblebundle store store/page/summer-sale --limit 10
+humblebundle store --section featured-deals --fields key,title,price,discount_percent
+```
+
+### `store-product SLUG [--birthdate YYYY-MM-DD]`
+
+Show one store product, including its description, developers, genres, media,
+editions, distributions, reviews and system requirements.
+
+```bash
+humblebundle store-product cult-of-the-lamb
+humblebundle store-product cyberpunk-2077 --json --fields title,price,developers,genres
+humblebundle store-product monster-hunter-wilds --birthdate 1990-01-01
+```
+
+Age-gated products are unlocked automatically with the client's default
+birthdate; `--birthdate` overrides it for this call.
+
+### `store-search [QUERY] [options]`
+
+Search the Humble Store. With no `QUERY` it browses everything.
+
+| Option | Meaning |
+| --- | --- |
+| `--page N` | page number (default `1`) |
+| `--per-page N` | results per page, `1`–`100` (default `25`) |
+| `--sort ORDER` | `relevance` (default), `top-discounts`, `alphabetical`, `newest` |
+| `--genre NAME` | restrict to a genre (repeatable) |
+| `--platform NAME` | restrict to a platform (repeatable) |
+| `--delivery NAME` | restrict to a delivery method (repeatable) |
+
+```bash
+humblebundle store-search witcher
+humblebundle store-search witcher --sort top-discounts --genre rpg --per-page 50
+humblebundle store-search --platform windows --json --fields title,price
+```
+
 ### `schema`
 
 Print a JSON description of every model and field — intended for AI agents and
@@ -79,8 +125,15 @@ humblebundle schema --indent 0 > models.json
 
 ## Output shapes
 
-Table output uses `KEY`, `TITLE`, and whichever of `PRICE`, `MSRP`, `END_DATE`,
-`DEVELOPERS` have values, and ends with a product count.
+Table output uses `KEY`, `TITLE`, and whichever of `PRICE`, `MSRP`, `BASE_PRICE`,
+`DISCOUNT_PERCENT`, `END_DATE`, `DEVELOPERS` have values, and ends with a product
+count. `BASE_PRICE` only appears when at least one product is on sale and
+`DISCOUNT_PERCENT` only when some discount is greater than zero; within those
+columns a product that has no base price gets a blank cell rather than a
+misleading `0`.
+
+`--limit` applies after `--section`, so
+`store --section featured-deals --limit 5` returns five products.
 
 JSON output is keyed by product:
 
@@ -105,6 +158,38 @@ JSON output is keyed by product:
   "games": { "game-id": { "title": "Game" } }
 }
 ```
+
+`store --json` returns the `Store` object and `store-search --json` the
+`StoreSearch` object — page metadata plus the products, so scripts keep `url`,
+`sections`, `pagination` and refinement information:
+
+```json
+{
+  "url": "https://www.humblebundle.com/store",
+  "sections": [
+    { "key": "featured-deals", "title": "Featured Deals",
+      "products": [ { "title": "Cult of the Lamb" } ] }
+  ],
+  "promotions": [],
+  "products": { "cult-of-the-lamb": { "title": "Cult of the Lamb" } }
+}
+```
+
+```json
+{
+  "query": "witcher",
+  "page": 1,
+  "pages": 3,
+  "total": 21,
+  "per_page": 25,
+  "sort": "relevance",
+  "products": { "the-witcher-3-wild-hunt": { "title": "The Witcher 3: Wild Hunt" } }
+}
+```
+
+With `--fields`, both commands project the product records (including each
+section's `products` list) and leave the metadata intact. `store-product` is a
+single product and is keyed like the other product commands.
 
 ## Exit codes
 

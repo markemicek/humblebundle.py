@@ -4,6 +4,61 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Humble Store support, following the same structure as the bundle API:
+  - `client.store(path_or_url="store")` → `Store` for the landing page, a
+    promotion page (`store/page/<slug>`) or a category feed.
+  - `client.store_product(slug_or_url)` → `StoreProductDetail` for one product,
+    including description, developers, publishers, genres, media, editions,
+    distributions, critic reviews, links, ESRB/PEGI ratings, age ratings, system
+    requirements and DLC relationships.
+  - `client.store_search(query="", page=1, per_page=25, sort=None, genres=None,
+    platforms=None, delivery_methods=None)` → `StoreSearch`, with paging
+    (`has_next`, `next_page()`, …), sorting and refinement filters.
+- Models: `Store`, `StoreSection`, `StoreProduct`, `StoreProductDetail`,
+  `StorePromotion`, `StoreSearch`, `StoreDistribution`, `StoreEdition`,
+  `StoreLink` and `CriticReview`. All are frozen, mapping-like, JSON-safe and
+  keep the source payload in `.raw`.
+- `StoreSort` (`RELEVANCE`, `TOP_DISCOUNTS`, `ALPHABETICAL`, `NEWEST`) with
+  `coerce()` for strings and aliases.
+- `Store.section(name)`, `Store.sections`, `Store.promotions`,
+  `StoreProduct.discount_percent`, `StoreProduct.currency` and
+  `StoreSearch.facets` for the filter counts the site returns.
+- Store-aware module helpers: `humblebundle.store()`, `store_product()` and
+  `store_search()`.
+- Exceptions: `StoreProductNotFoundError` (a product page carried no product
+  data) and `AgeVerificationError` (an age gate could not be answered).
+- `HumbleBundleClient(age_gate_birthdate=...)` — adult products are unlocked by
+  answering the store's age gate; `store_product(..., birthdate=...)` overrides
+  it per call. Pass `None` to disable and get `AgeVerificationError` instead.
+- `HumbleBundleClient(store_search_action=...)` — override the Next.js server
+  action id used for search, which is otherwise discovered from the page's
+  JavaScript and cached per client.
+- `HttpClient.post_text(...)` for multipart form POSTs and
+  `HttpClient.set_cookie(...)` for session cookies.
+- CLI: `store`, `store-product` and `store-search` commands. Tables gained
+  `BASE_PRICE` and `DISCOUNT_PERCENT` columns, shown only when they carry
+  information, with blank cells for products that have no discount.
+- Parser support for the store: `store_sections`, `store_landing`,
+  `store_promotions`, `store_product_detail`, `store_price_block`,
+  `search_block`, `is_age_gate`, `script_paths` and `search_action_from_script`.
+- `_values` helpers `plain_text()`, `slugify()` and `carousel_urls()`.
+- `tests/test_store.py` and extra HTTP/CLI coverage — the suite stays hermetic
+  (no network access).
+
+### Changed
+
+- `describe_models()` now also reports `store_sorts` and the store models.
+- Store search is a multipart POST sent with `http.client` rather than
+  `requests`: Cloudflare rejects the `urllib3` TLS fingerprint on that endpoint.
+  GET requests are unchanged.
+- Table output degrades gracefully when the console cannot encode a title
+  (for example `～` on a legacy Windows code page) instead of raising
+  `UnicodeEncodeError`.
+
 ## [1.0.0] — 2026-11-19
 
 ### Added

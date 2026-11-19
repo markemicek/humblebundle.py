@@ -7,13 +7,14 @@
 
 Unofficial, typed Python client for [humblebundle.com](https://www.humblebundle.com).
 
-It answers four questions, and nothing else:
+It answers five questions, and nothing else:
 
 | Question | Call |
 | --- | --- |
 | Which bundles are live right now? | `client.bundles("games")` |
 | What is inside one bundle? | `client.bundle("survival-fittest")` / `client.items(...)` |
 | What is in this month's Humble Choice? | `client.choices()` |
+| What is in the Humble Store? | `client.store()` / `client.store_search("witcher")` / `client.store_product("cult-of-the-lamb")` |
 | What did the site actually send? | `product.raw` |
 
 Everything is immutable, typed, JSON-serialisable and documented in-place — the
@@ -44,6 +45,16 @@ for item in items.values():
 choice = client.choices()
 for game in choice.values():
     print(game.title, game.price)
+
+store = client.store()
+for section in store.sections:
+    print(section.title, len(section.products))
+
+for product in client.store_search("witcher", sort="top-discounts").values():
+    print(product.title, product.price, f"-{product.discount_percent}%")
+
+game = client.store_product("cult-of-the-lamb")
+print(game.title, game.developers, game.genres, game.price)
 ```
 
 Prefer a context manager when you want the session closed deterministically:
@@ -66,7 +77,9 @@ print(humblebundle.items("survival-fittest").first)
 
 `bundles()` returns a `ProductCollection[Bundle]`; `items()` returns a
 `ProductCollection[BundleItem]`; `choices()` returns a `HumbleChoice`, which *is*
-a mapping of game key to `ChoiceGame`.
+a mapping of game key to `ChoiceGame`; `store()` returns a `Store` and
+`store_search()` a `StoreSearch`, both mappings of product key to
+`StoreProduct`, and `store_product()` returns a single `StoreProductDetail`.
 
 `ProductCollection` is a read-only mapping with extras:
 
@@ -88,6 +101,12 @@ bundles.to_dict()                  # JSON-ready nested dict
 | `Bundle` | `bundles()`, `bundle()` | `title`, `price`, `retail_value`, `included_item_titles`, `platforms`, `end_date`, `tiers`, `items()` |
 | `BundleItem` | `items()` | `title`, `description`, `msrp`, `developers`, `publishers`, `platforms`, `delivery_methods`, `media`, `tier_key` |
 | `ChoiceGame` | `choices()` | `title`, `price`, `developers`, `genres`, `platforms`, `media`, `end_date` |
+| `Store` | `store()` | `url`, `sections`, `promotions`, `products`, `section(name)` |
+| `StoreSection` | `Store.sections` | `key`, `title`, `layout`, `card_count`, `products` |
+| `StoreProduct` | `Store`, `StoreSearch` | `title`, `price`, `base_price`, `discount_percent`, `platforms`, `delivery_methods`, `on_sale` |
+| `StoreProductDetail` | `store_product()` | everything in `StoreProduct` plus `description`, `developers`, `publishers`, `genres`, `media`, `editions`, `distributions`, `critic_reviews`, ratings, requirements |
+| `StoreSearch` | `store_search()` | `query`, `page`, `pages`, `total`, `sort`, `refinements`, `facets`, `next_page()` |
+| `StoreSort` | `store_search(sort=...)` | `RELEVANCE`, `TOP_DISCOUNTS`, `ALPHABETICAL`, `NEWEST` |
 | `Money` | `price` / `msrp` / `retail_value` | `amount` (float), `currency` (ISO-4217) |
 | `Tier` | `Bundle.tiers` | `key`, `price`, `items` |
 
@@ -117,6 +136,10 @@ humblebundle bundle survival-fittest
 humblebundle bundle survival-fittest --items --fields key,title,msrp
 humblebundle items survival-fittest --json
 humblebundle choices --json
+humblebundle store
+humblebundle store --section featured-deals --limit 10
+humblebundle store-product cult-of-the-lamb --json
+humblebundle store-search witcher --sort top-discounts --genre rpg
 humblebundle schema                # JSON model description for AI agents
 humblebundle --version
 ```
@@ -130,12 +153,14 @@ command works without installation via `python -m humblebundle`.
 
 ```python
 from humblebundle import (
+    AgeVerificationError,
     AuthenticationError,
     BundleNotFoundError,
     FetchError,
     HumbleBundleError,
     PageDataError,
     RateLimitError,
+    StoreProductNotFoundError,
 )
 
 try:
@@ -152,7 +177,10 @@ except HumbleBundleError:
     print("anything else from this library")
 ```
 
-`FetchError.status_code` / `.url` carry the offending response details.
+Store-specific failures are `StoreProductNotFoundError` (the product page had no
+product data) and `AgeVerificationError` (an age-gated product could not be
+unlocked). `FetchError.status_code` / `.url` carry the offending response
+details.
 
 ## Configuration
 
@@ -164,8 +192,15 @@ HumbleBundleClient(
     session=None,        # reuse your own requests.Session
     source=None,         # replace the transport (any object with get_text(path))
     base_url=...,        # point at a mirror
+    age_gate_birthdate="1990-01-01",   # answer the store's age gate automatically
+    store_search_action=None,          # override the discovered search action id
 )
 ```
+
+Age-gated store products (adult titles) show a birthday form instead of the
+product. The client answers it with a plain cookie and re-fetches the page; pass
+`age_gate_birthdate=None` to opt out and get `AgeVerificationError` instead, or
+`store_product(..., birthdate="YYYY-MM-DD")` to answer for one product only.
 
 Transient failures (HTTP 429/500/502/503/504, connection errors, timeouts) are
 retried with exponential backoff and honour `Retry-After`. Permanent failures
@@ -223,8 +258,14 @@ flowchart LR
     C -->|rows| D[_rsc.resolve]
     D -->|plain dicts| E[_parser]
     E -->|feed / tiers / products| F[models]
-    F --> G[ProductCollection / HumbleChoice]
+    F --> G[ProductCollection / HumbleChoice / Store]
 ```
+
+Store search is the one exception: the site answers it through a Next.js
+*server action* (a multipart POST to `/search` that carries a build-specific
+action id). The id is read from the JavaScript chunks on first use and cached,
+and the POST is sent with `http.client` because Cloudflare blocks the
+`requests`/`urllib3` TLS fingerprint on that endpoint.
 
 * `_rsc` — extracts, splits and resolves the flight payload (no Humble-specific
   knowledge);

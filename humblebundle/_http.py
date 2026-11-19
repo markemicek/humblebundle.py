@@ -8,6 +8,11 @@ The transport wraps :mod:`requests` with the behaviour a scraper needs:
   (connection errors and the 429/5xx status codes);
 * HTML/text responses only -- JSON parsing is done elsewhere.
 
+:meth:`HttpClient.post_text` uses :mod:`http.client` instead of
+:mod:`requests`: Cloudflare fronts humblebundle.com and answers the
+``requests``/``urllib3`` TLS fingerprint with HTTP 403 on the Next.js
+server-action endpoint, while the standard library client is accepted.
+
 A custom :class:`requests.Session` can be supplied, and the ``source``
 argument of the client accepts any object with a compatible ``get_text``
 method, which keeps the whole library testable without patching globals.
@@ -15,10 +20,13 @@ method, which keeps the whole library testable without patching globals.
 
 from __future__ import annotations
 
+import http.client
+import itertools
 import logging
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
+from urllib.parse import urlsplit
 
 import requests
 
@@ -42,6 +50,9 @@ DEFAULT_HEADERS: Mapping[str, str] = {
 
 #: Status codes that are worth retrying.
 _RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
+
+#: Makes every multipart boundary unique within the process.
+_BOUNDARY_COUNTER = itertools.count(1)
 
 
 class HttpClient:
@@ -119,40 +130,109 @@ class HttpClient:
             FetchError: For connection errors, timeouts and other failed
                 responses.
         """
+        return self._request("GET", path_or_url)
+
+    def post_text(
+        self,
+        path_or_url: str,
+        data: Mapping[str, str] | Iterable[tuple[str, str]],
+        *,
+        headers: Mapping[str, str] | None = None,
+    ) -> str:
+        """Send a multipart form POST and return the response body as text.
+
+        Humble Bundle exposes its store search as a Next.js server action,
+        which only accepts ``multipart/form-data`` bodies.
+
+        Args:
+            path_or_url: Absolute URL or a site-relative path such as
+                ``"search?query=witcher"``.
+            data: Form fields, either a mapping or an iterable of ``(name,
+                value)`` pairs. Field order is preserved.
+            headers: Extra request headers (for example ``next-action``).
+
+        Returns:
+            The response body.
+
+        Raises:
+            RateLimitError: If humblebundle.com keeps answering with HTTP 429.
+            FetchError: For connection errors, timeouts and other failed
+                responses.
+        """
+        pairs = data.items() if isinstance(data, Mapping) else data
+        fields = [(str(name), str(value)) for name, value in pairs]
+        return self._request("POST", path_or_url, files=fields, headers=headers)
+
+    def set_cookie(
+        self,
+        name: str,
+        value: str,
+        *,
+        domain: str = ".humblebundle.com",
+    ) -> None:
+        """Store a cookie on the underlying session.
+
+        The client uses this to answer the store's age gate, which is a plain
+        cookie (``age_gate_verified_birthdate=YYYY-MM-DD``).
+
+        Args:
+            name: Cookie name.
+            value: Cookie value.
+            domain: Cookie domain.
+        """
+        self._session.cookies.set(name, value, domain=domain)
+
+    def _request(
+        self,
+        method: str,
+        path_or_url: str,
+        *,
+        files: Iterable[tuple[str, str]] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> str:
+        """Perform a request with retries and map failures to library errors."""
         url = self.absolute(path_or_url)
         last_error: Exception | None = None
 
         for attempt in range(self.retries + 1):
             try:
-                response = self._session.get(url, timeout=self.timeout)
-            except requests.RequestException as exc:
+                if method == "POST":
+                    status, retry_after, text = self._post_multipart(
+                        url, files or (), headers or {}
+                    )
+                else:
+                    extra = {"headers": dict(headers)} if headers else {}
+                    response = self._session.get(url, timeout=self.timeout, **extra)
+                    status, retry_after, text = (
+                        response.status_code,
+                        response.headers.get("Retry-After"),
+                        response.text,
+                    )
+            except (OSError, http.client.HTTPException, requests.RequestException) as exc:
                 last_error = exc
                 logger.debug("request to %s failed (attempt %d): %s", url, attempt + 1, exc)
             else:
-                if response.status_code in _RETRY_STATUS and attempt < self.retries:
-                    delay = self._retry_delay(response, attempt)
+                if status in _RETRY_STATUS and attempt < self.retries:
+                    delay = self._retry_delay(retry_after, attempt)
                     logger.debug(
-                        "HTTP %d from %s; retrying in %.2fs",
-                        response.status_code,
-                        url,
-                        delay,
+                        "HTTP %d from %s; retrying in %.2fs", status, url, delay
                     )
                     self._sleep(delay)
                     continue
 
-                if response.status_code == 429:
+                if status == 429:
                     raise RateLimitError(
                         f"rate limited by humblebundle.com while fetching {url}",
                         url=url,
-                        status_code=response.status_code,
+                        status_code=status,
                     ) from None
-                if response.status_code >= 400:
+                if status >= 400:
                     raise FetchError(
-                        f"humblebundle.com returned HTTP {response.status_code} for {url}",
+                        f"humblebundle.com returned HTTP {status} for {url}",
                         url=url,
-                        status_code=response.status_code,
+                        status_code=status,
                     )
-                return response.text
+                return text
 
             if attempt < self.retries:
                 self._sleep(self.backoff * (2**attempt))
@@ -162,9 +242,61 @@ class HttpClient:
             url=url,
         ) from last_error
 
-    def _retry_delay(self, response: requests.Response, attempt: int) -> float:
+    def _post_multipart(
+        self,
+        url: str,
+        fields: Iterable[tuple[str, str]],
+        headers: Mapping[str, str],
+    ) -> tuple[int, str | None, str]:
+        """POST ordered multipart fields and return status, retry hint and body.
+
+        Cloudflare rejects the TLS fingerprint of ``requests``/``urllib3`` on
+        the Next.js server-action endpoint (it answers 403 to an otherwise
+        identical request), so this path uses :mod:`http.client`. The body is
+        still built as ``multipart/form-data`` because that is the only encoding
+        the action accepts.
+        """
+        parts = urlsplit(url)
+        path = parts.path or "/"
+        if parts.query:
+            path = f"{path}?{parts.query}"
+
+        boundary = f"----humblebundlepy{next(_BOUNDARY_COUNTER)}"
+        chunks: list[str] = []
+        for name, value in fields:
+            chunks.append(
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="{name}"\r\n\r\n'
+                f"{value}\r\n"
+            )
+        chunks.append(f"--{boundary}--\r\n")
+        body = "".join(chunks).encode("utf-8")
+
+        request_headers = {
+            "User-Agent": self._session.headers.get("User-Agent", DEFAULT_USER_AGENT),
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            **headers,
+        }
+
+        connection_class = (
+            http.client.HTTPSConnection
+            if parts.scheme == "https"
+            else http.client.HTTPConnection
+        )
+        connection = connection_class(parts.netloc, timeout=self.timeout)
+        try:
+            connection.request("POST", path, body=body, headers=request_headers)
+            response = connection.getresponse()
+            return (
+                response.status,
+                response.getheader("Retry-After"),
+                response.read().decode("utf-8", "replace"),
+            )
+        finally:
+            connection.close()
+
+    def _retry_delay(self, retry_after: str | None, attempt: int) -> float:
         """Return the delay before retrying, honouring ``Retry-After``."""
-        retry_after = response.headers.get("Retry-After")
         if retry_after:
             try:
                 return max(0.0, float(retry_after))

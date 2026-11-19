@@ -24,7 +24,17 @@ import threading
 from collections.abc import Iterable
 
 from .client import HumbleBundleClient
-from .models import Bundle, BundleItem, Category, HumbleChoice, ProductCollection
+from .models import (
+    Bundle,
+    BundleItem,
+    Category,
+    HumbleChoice,
+    ProductCollection,
+    Store,
+    StoreProductDetail,
+    StoreSearch,
+    StoreSort,
+)
 
 __all__ = [
     "bundle",
@@ -34,6 +44,9 @@ __all__ = [
     "items",
     "reset_default_client",
     "set_default_client",
+    "store",
+    "store_product",
+    "store_search",
 ]
 
 _local = threading.local()
@@ -92,3 +105,35 @@ def items(bundle_or_slug: Bundle | str) -> ProductCollection[BundleItem]:
 def choices(month: str | None = None, year: int | None = None) -> HumbleChoice:
     """Return this month's Humble Choice. See :meth:`HumbleBundleClient.choices`."""
     return default_client().choices(month, year)
+
+
+def store(path_or_url: str = "store") -> Store:
+    """Return a store page. See :meth:`HumbleBundleClient.store`."""
+    return default_client().store(path_or_url)
+
+
+def store_product(slug_or_url: str, *, birthdate: str | None = None) -> StoreProductDetail:
+    """Return one store product. See :meth:`HumbleBundleClient.store_product`."""
+    return default_client().store_product(slug_or_url, birthdate=birthdate)
+
+
+def store_search(
+    query: str = "",
+    *,
+    page: int = 1,
+    per_page: int = 25,
+    sort: StoreSort | str | None = None,
+    genres: Iterable[str] | str | None = None,
+    platforms: Iterable[str] | str | None = None,
+    delivery_methods: Iterable[str] | str | None = None,
+) -> StoreSearch:
+    """Search the Humble Store. See :meth:`HumbleBundleClient.store_search`."""
+    return default_client().store_search(
+        query,
+        page=page,
+        per_page=per_page,
+        sort=sort,
+        genres=genres,
+        platforms=platforms,
+        delivery_methods=delivery_methods,
+    )
