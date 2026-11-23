@@ -381,6 +381,12 @@ secrets.*
 credentials.*
 cookies.txt
 .netrc
+.pypirc
+.npmrc
+.envrc
+*.token
+*.jks
+*.keystore
 
 # Python tooling caches
 .pytest_cache/

@@ -9,7 +9,8 @@
       1. Verifies this directory is the git repository root.
       2. Shows the pending changes, asks for a commit message and commits
          everything (skipped when the working tree is clean).
-      3. Pushes the branch to `origin`, setting the upstream if needed.
+      3. Asks whether to push the branch to `origin` (GitHub), then pushes and
+         sets the upstream if needed. Answer `n` to keep the commit local.
       4. Offers to build the sdist + wheel and upload them to PyPI. The token is
          read as a SecureString by publish.ps1, so it is never echoed to the
          console, stored in shell history, or captured in a transcript. Leave the
@@ -27,7 +28,8 @@
     .\deploy.ps1 -Message "Fix store search pagination"
     .\deploy.ps1 -Test              # upload to TestPyPI instead
     .\deploy.ps1 -SkipPublish       # commit + push only
-    .\deploy.ps1 -SkipPush          # commit + build + publish, no push
+    .\deploy.ps1 -SkipPush          # commit + build + publish, no push prompt
+    .\deploy.ps1 -Push              # push without asking
 #>
 [CmdletBinding()]
 param(
@@ -40,8 +42,11 @@ param(
     # Upload to TestPyPI instead of PyPI.
     [switch]$Test,
 
-    # Commit only - do not push to GitHub.
+    # Commit only - never push to GitHub, and do not ask.
     [switch]$SkipPush,
+
+    # Push without asking. Ignored when -SkipPush is also set.
+    [switch]$Push,
 
     # Do not build or upload to PyPI.
     [switch]$SkipPublish,
@@ -113,9 +118,14 @@ try {
         throw "No .git directory in $PSScriptRoot - is this the repository root?"
     }
 
-    $current = (& git rev-parse --abbrev-ref HEAD).Trim()
-    Assert-LastExit 'git rev-parse'
-    if ($current -eq 'HEAD') {
+    # `git branch --show-current` also works on a branch with no commits yet,
+    # where `git rev-parse --abbrev-ref HEAD` fails with "ambiguous argument".
+    $current = ((& git branch --show-current 2>$null) -join '').Trim()
+    if ($LASTEXITCODE -ne 0) {
+        $current = ((& git rev-parse --abbrev-ref HEAD 2>$null) -join '').Trim()
+        Assert-LastExit 'git rev-parse'
+    }
+    if ([string]::IsNullOrWhiteSpace($current) -or $current -eq 'HEAD') {
         throw 'HEAD is detached - check out a branch before releasing.'
     }
     $target = if ($Branch) { $Branch } else { $current }
@@ -132,6 +142,20 @@ try {
     else {
         Write-Host "    $($changes.Count) pending item(s):" -ForegroundColor Yellow
         $changes | ForEach-Object { Write-Host "      $_" }
+
+        # `git add -A` stages every non-ignored file, and the next step pushes to
+        # a public GitHub repository. The gitleaks pre-commit hook is the last
+        # line of defence, but it only runs when `pre-commit install` has been
+        # run in this checkout, so verify that before committing.
+        $hook = Join-Path $PSScriptRoot '.git\hooks\pre-commit'
+        if (-not (Test-Path -LiteralPath $hook)) {
+            Write-Host '    WARNING: the secret-scanning pre-commit hook is not installed.' -ForegroundColor Yellow
+            Write-Host '    This commit will not be scanned for tokens or keys before it is pushed.' -ForegroundColor Yellow
+            Write-Host '    Install it once with:  python -m pre_commit install' -ForegroundColor Yellow
+            if (-not (Read-YesNo '    Commit without a secret scan?' $false)) {
+                throw "Aborted: run 'python -m pre_commit install' and retry."
+            }
+        }
 
         $text = $Message
         while ([string]::IsNullOrWhiteSpace($text)) {
@@ -150,12 +174,20 @@ try {
     }
 
     # --- push to GitHub ------------------------------------------------------
+    Write-Step 'Push to GitHub'
+
+    $doPush = $false
     if ($SkipPush) {
-        Write-Step 'Push'
         Write-Note 'Skipped (-SkipPush).'
     }
+    elseif ($Push) {
+        $doPush = $true
+    }
     else {
-        Write-Step "Push to origin/$target"
+        $doPush = Read-YesNo "Push '$current' to origin/$target now?" $true
+    }
+
+    if ($doPush) {
         $hasUpstream = $false
         & git config --get "branch.$current.remote" | Out-Null
         if ($LASTEXITCODE -eq 0) { $hasUpstream = $true }
@@ -168,6 +200,9 @@ try {
         }
         Assert-LastExit 'git push'
         Write-Note "Pushed $current to origin/$target."
+    }
+    elseif (-not $SkipPush) {
+        Write-Note 'Skipped GitHub push - the commit stays local.'
     }
 
     # --- build + publish to PyPI --------------------------------------------

@@ -95,11 +95,21 @@ has setuptools 65, wheel and twine, which is what the normalization step in
 and is read by `pyproject.toml` (`dynamic = ["version"]`).
 
 One-shot release: **Ctrl+Shift+B** runs `./deploy.ps1` (`.vscode/tasks.json`).
-It asks for a commit message, commits everything, pushes to `origin`, then
-offers to build and upload to PyPI — enter the API token at the secure prompt,
-or answer `n` at the question to skip the upload. Flags: `-Test` (TestPyPI),
-`-SkipPush`, `-SkipPublish`, `-Message`, `-Python <path>`. Bump
-`__version__` first; PyPI rejects a version that already exists.
+It asks for a commit message, commits everything, then asks whether to push the
+branch to `origin` (answer `n` to keep the commit local), then offers to build
+and upload to PyPI — enter the API token at the secure prompt, or answer `n` at
+the question to skip the upload. Flags: `-Test` (TestPyPI), `-Push` (push
+without asking), `-SkipPush` (never push, no prompt), `-SkipPublish`,
+`-Message`, `-Python <path>`. Bump `__version__` first; PyPI rejects a version
+that already exists.
+
+The token prompt **is** paste-friendly (Ctrl+V / right-click); the characters are
+simply not echoed. `publish.ps1` strips stray whitespace, newlines and zero-width
+characters from the paste, verifies the `pypi-` prefix and length, and refuses a
+TestPyPI token when uploading to PyPI. A 401/403 from PyPI means a truncated
+paste, a mismatched scope (the project on PyPI is `humblebundle.py`), or a
+revoked token — the script explains this and offers a retry. Set
+`$env:HB_PYPI_TOKEN` to skip the prompt.
 
 ## Definition of done
 

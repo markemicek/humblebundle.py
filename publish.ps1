@@ -15,11 +15,21 @@
     to the console, written to shell history, or captured in a transcript. It is
     held only in this process's environment and cleared before the script exits.
 
+    Pasting works (Ctrl+V or right-click) - nothing is echoed, which is expected.
+    Pasted tokens are cleaned of stray whitespace, newlines and zero-width
+    characters, checked for the `pypi-` prefix and a plausible length, and
+    cross-checked against the target (a TestPyPI token cannot upload to PyPI).
+    If the upload is rejected the script explains the common causes and offers
+    to retry with another token instead of failing the whole release.
+
+    Set $env:HB_PYPI_TOKEN to skip the prompt entirely (for example in CI).
+
 .EXAMPLE
     .\publish.ps1
     .\publish.ps1 -Test         # upload to TestPyPI instead
     .\publish.ps1 -Build        # rebuild artifacts first
     .\publish.ps1 -Build -NoUpload   # build and twine check only
+    $env:HB_PYPI_TOKEN = 'pypi-...'; .\publish.ps1 -Build   # no prompt
 #>
 [CmdletBinding()]
 param(
@@ -182,35 +192,158 @@ if ($NoUpload) {
     return
 }
 
-$secure = Read-Host -Prompt 'PyPI API token' -AsSecureString
-if ($secure.Length -eq 0) {
-    throw 'No token supplied.'
+function Read-YesNo {
+    param([string]$Prompt, [bool]$DefaultYes = $true)
+    $suffix = if ($DefaultYes) { '[Y/n]' } else { '[y/N]' }
+    while ($true) {
+        $answer = Read-Host "$Prompt $suffix"
+        if ($null -eq $answer) { throw "No input available for '$Prompt' (stdin is closed)." }
+        $answer = $answer.Trim()
+        if ($answer -eq '') { return $DefaultYes }
+        switch ($answer.ToLowerInvariant()) {
+            'y' { return $true }
+            'yes' { return $true }
+            'n' { return $false }
+            'no' { return $false }
+        }
+        Write-Host '    Please answer y or n.' -ForegroundColor Yellow
+    }
 }
 
-$bstr = [IntPtr]::Zero
-try {
-    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-    $env:TWINE_USERNAME = '__token__'
-    $env:TWINE_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
-    $env:TWINE_NON_INTERACTIVE = '1'
-
-    $repoArgs = if ($Test) { @('--repository-url', 'https://test.pypi.org/legacy/') } else { @() }
-
-    Write-Host "`nValidating with twine check..." -ForegroundColor Cyan
-    & $python -m twine check @files
-    if ($LASTEXITCODE -ne 0) { throw 'twine check failed.' }
-
-    $target = if ($Test) { 'TestPyPI' } else { 'PyPI' }
-    Write-Host "`nUploading to $target..." -ForegroundColor Cyan
-    & $python -m twine upload @repoArgs @files
-    if ($LASTEXITCODE -ne 0) { throw 'twine upload failed.' }
-
-    Write-Host "`nDone." -ForegroundColor Green
-} finally {
-    if ($bstr -ne [IntPtr]::Zero) {
-        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+function ConvertFrom-SecureStringValue {
+    param([System.Security.SecureString]$Secure)
+    if (-not $Secure -or $Secure.Length -eq 0) { return '' }
+    $ptr = [IntPtr]::Zero
+    try {
+        $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Secure)
+        return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
     }
+    finally {
+        if ($ptr -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
+    }
+}
+
+# Copy/paste into an -AsSecureString prompt works (Ctrl+V or right-click), but the
+# characters are invisible, so a bad paste is silent. Copying from the PyPI token
+# page frequently picks up a trailing newline, a leading space or a zero-width
+# character, and *any* of those makes the token invalid -> 403 "Invalid or
+# non-existent authentication information". Strip them and sanity-check the shape.
+function Get-CleanToken {
+    param([string]$Raw)
+    return [regex]::Replace($Raw, '[\s\u200B-\u200F\u2028\u2029\uFEFF]', '')
+}
+
+# PyPI and TestPyPI tokens are distinguishable: the base64 payload starts with
+# the server hostname ("pypi.org" => AgEIcHlwaS5vcmc, "test.pypi.org" =>
+# AgENdGVzdC5weXBpLm9yZw). A mismatch is a very common cause of 403 errors.
+function Get-TokenHostHint {
+    param([string]$Token)
+    if ($Token -match '^pypi-AgENdGVzdC5weXBpLm9yZw') { return 'test.pypi.org' }
+    if ($Token -match '^pypi-AgEIcHlwaS5vcmc') { return 'pypi.org' }
+    return $null
+}
+
+function Read-PyPiToken {
+    param([string]$Target)
+
+    if ($env:HB_PYPI_TOKEN) {
+        Write-Host "Using the token from `$env:HB_PYPI_TOKEN." -ForegroundColor DarkGray
+        return (Get-CleanToken $env:HB_PYPI_TOKEN)
+    }
+
+    while ($true) {
+        Write-Host '    Paste with Ctrl+V (or right-click). Nothing is echoed - that is expected.' -ForegroundColor DarkGray
+        $secure = Read-Host -Prompt "PyPI API token for $Target" -AsSecureString
+        if ($null -eq $secure) {
+            throw 'No input available for the token (stdin is closed). Set $env:HB_PYPI_TOKEN instead.'
+        }
+        $raw = ConvertFrom-SecureStringValue $secure
+        if ([string]::IsNullOrWhiteSpace($raw)) {
+            Write-Host '    No token entered. Ctrl+C aborts.' -ForegroundColor Yellow
+            continue
+        }
+
+        $clean = Get-CleanToken $raw
+        $stripped = $raw.Length - $clean.Length
+        if ($stripped -gt 0) {
+            Write-Host "    Removed $stripped whitespace/invisible character(s) picked up by the paste." -ForegroundColor Yellow
+        }
+
+        if (-not $clean.StartsWith('pypi-')) {
+            Write-Host '    That is not a PyPI API token - they start with "pypi-".' -ForegroundColor Yellow
+            Write-Host '    Tokens are shown once at https://pypi.org/manage/account/token/' -ForegroundColor Yellow
+            if (-not (Read-YesNo '    Use it anyway?' $false)) { continue }
+        }
+        elseif ($clean.Length -lt 40) {
+            Write-Host "    Token is only $($clean.Length) characters - the paste was most likely truncated." -ForegroundColor Yellow
+            if (-not (Read-YesNo '    Use it anyway?' $false)) { continue }
+        }
+
+        $hint = Get-TokenHostHint $clean
+        if ($hint -and $hint -ne $(if ($Target -eq 'TestPyPI') { 'test.pypi.org' } else { 'pypi.org' })) {
+            Write-Host "    This token was issued by $hint but you are uploading to $Target." -ForegroundColor Red
+            Write-Host '    TestPyPI and PyPI tokens are not interchangeable.' -ForegroundColor Yellow
+            if (-not (Read-YesNo '    Use it anyway?' $false)) { continue }
+        }
+
+        # Only the constant `pypi-` prefix is shown. The trailing characters of
+        # a token are secret material, and this line ends up in the terminal,
+        # the VS Code task output and any running transcript.
+        $prefix = if ($clean.Length -gt 5) { $clean.Substring(0, 5) } else { '' }
+        Write-Host "    Token read: $prefix...  ($($clean.Length) characters, value hidden)" -ForegroundColor DarkGray
+        return $clean
+    }
+}
+
+$target = if ($Test) { 'TestPyPI' } else { 'PyPI' }
+$repoArgs = if ($Test) { @('--repository-url', 'https://test.pypi.org/legacy/') } else { @() }
+
+Write-Host "`nValidating with twine check..." -ForegroundColor Cyan
+& $python -m twine check @files
+if ($LASTEXITCODE -ne 0) { throw 'twine check failed.' }
+
+try {
+    while ($true) {
+        $env:TWINE_USERNAME = '__token__'
+        $env:TWINE_PASSWORD = Read-PyPiToken -Target $target
+        $env:TWINE_NON_INTERACTIVE = '1'
+
+        Write-Host "`nUploading to $target..." -ForegroundColor Cyan
+        $output = @(& $python -m twine upload @repoArgs @files 2>&1)
+        $code = $LASTEXITCODE
+        $output | ForEach-Object { Write-Host $_ }
+
+        if ($code -eq 0) {
+            Write-Host "`nDone." -ForegroundColor Green
+            break
+        }
+
+        $text = ($output | Out-String)
+        $isAuth = $text -match '40[13]' -or
+            $text -match 'Invalid or non-existent authentication' -or
+            $text -match 'Unauthorized'
+
+        if (-not $isAuth) { throw 'twine upload failed.' }
+
+        Write-Host "`n$target rejected the token." -ForegroundColor Red
+        Write-Host 'Check:' -ForegroundColor Yellow
+        Write-Host '  - The whole token was pasted (no URL, quotes or label text around it).'
+        Write-Host "  - The token has access to the project 'humblebundle.py'."
+        Write-Host '    Project-scoped tokens only work for the exact project name.'
+        Write-Host '  - A freshly created token can take a minute to become active.'
+        Write-Host '  - Revoked or expired tokens need to be recreated.'
+
+        if (-not (Read-YesNo 'Try a different token?' $true)) {
+            throw "twine upload failed: $target rejected the token."
+        }
+    }
+}
+finally {
     Remove-Item Env:TWINE_USERNAME -ErrorAction SilentlyContinue
     Remove-Item Env:TWINE_PASSWORD -ErrorAction SilentlyContinue
     Remove-Item Env:TWINE_NON_INTERACTIVE -ErrorAction SilentlyContinue
+    # Also drop the optional CI token so it is not inherited by later child
+    # processes in this session. Re-set it if you want to publish again.
+    Remove-Item Env:HB_PYPI_TOKEN -ErrorAction SilentlyContinue
+    $env:TWINE_PASSWORD = $null
 }
