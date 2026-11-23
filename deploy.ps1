@@ -15,6 +15,10 @@
          console, stored in shell history, or captured in a transcript. Leave the
          token prompt blank to skip the upload.
 
+    publish.ps1 auto-detects a Python interpreter that actually has setuptools,
+    wheel and twine installed, so a bare `python` on PATH cannot break the build.
+    Pass -Python <path> to force a specific interpreter.
+
     The version comes from humblebundle/__init__.py::__version__; bump it before
     releasing, otherwise PyPI rejects the upload as a duplicate.
 
@@ -182,12 +186,9 @@ try {
             if ($Test) { $publishArgs['Test'] = $true }
             if ($Python) { $publishArgs['Python'] = $Python }
 
-            try {
-                & $publishScript @publishArgs
-            }
-            catch {
-                throw "PyPI step failed: $($_.Exception.Message) Any built artifacts are still in .\dist."
-            }
+            # publish.ps1 reports its own failures (missing toolchain, twine
+            # check, upload); let them surface once instead of re-wrapping.
+            & $publishScript @publishArgs
             Assert-LastExit 'publish.ps1'
         }
         else {

@@ -84,11 +84,15 @@ python -m mypy
 ```
 
 Release helpers: `python build_release.py` then `pwsh ./publish.ps1` (builds
-sdist/wheel and uploads via twine). Both use the interpreter that runs them;
-set `BUILD_PY` (Python) or `HB_PYTHON` / `-Python <path>` (PowerShell) to point
-at a different interpreter, e.g. one pinned to setuptools 65. Version lives in
-`humblebundle/__init__.py::__version__` and is read by `pyproject.toml`
-(`dynamic = ["version"]`).
+sdist/wheel and uploads via twine). `publish.ps1` picks the interpreter itself:
+`-Python` / `HB_PYTHON` win when set, otherwise every candidate (`python` on PATH,
+`py` launcher installs, per-user installs, Microsoft Store alias) is probed for
+setuptools + wheel + twine and the first working one wins. That matters here —
+`python` on PATH is Python 3.13 with no setuptools, while the Store Python 3.10
+has setuptools 65, wheel and twine, which is what the normalization step in
+`build_release.py` needs. `BUILD_PY` (Python) overrides the interpreter used by
+`build_release.py` itself. Version lives in `humblebundle/__init__.py::__version__`
+and is read by `pyproject.toml` (`dynamic = ["version"]`).
 
 One-shot release: **Ctrl+Shift+B** runs `./deploy.ps1` (`.vscode/tasks.json`).
 It asks for a commit message, commits everything, pushes to `origin`, then
