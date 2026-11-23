@@ -11,6 +11,7 @@ import json
 
 import pytest
 
+from conftest import FakeSource, make_page
 from humblebundle import (
     AgeVerificationError,
     HumbleBundleClient,
@@ -23,8 +24,6 @@ from humblebundle import (
     StoreSearch,
     StoreSort,
 )
-
-from conftest import FakeSource, make_page
 
 
 def _section(
@@ -78,12 +77,8 @@ def _product(
     }
 
 
-FEATURED = _product(
-    "cultofthelamb_storefront_steam", "Cult of the Lamb", slug="cult-of-the-lamb"
-)
-DISCOUNTED = _product(
-    "hades_storefront_steam", "Hades", slug="hades", price=999, base=2499
-)
+FEATURED = _product("cultofthelamb_storefront_steam", "Cult of the Lamb", slug="cult-of-the-lamb")
+DISCOUNTED = _product("hades_storefront_steam", "Hades", slug="hades", price=999, base=2499)
 
 STORE_PAGE = make_page(
     [
@@ -232,9 +227,7 @@ PRODUCT_DETAIL = {
             "price": {"centAmount": 1999, "fractionDigits": 2, "currencyCode": "USD"},
         }
     ],
-    "criticReviews": [
-        {"source": "IGN", "score": "9/10", "reviewer": "Someone", "text": "Great"}
-    ],
+    "criticReviews": [{"source": "IGN", "score": "9/10", "reviewer": "Someone", "text": "Great"}],
     "otherLinks": [{"title": "Official site", "url": "https://example.com"}],
     "carousel": [
         {"imageUrl": "https://img.example/one.jpg"},
@@ -284,9 +277,7 @@ def test_store_product_reads_the_detail_page(
     source_factory: type[FakeSource],
 ) -> None:
     """The product page yields description, credits, media, ratings and editions."""
-    client = HumbleBundleClient(
-        source=source_factory({"store/cult-of-the-lamb": PRODUCT_PAGE})
-    )
+    client = HumbleBundleClient(source=source_factory({"store/cult-of-the-lamb": PRODUCT_PAGE}))
 
     product = client.store_product("cult-of-the-lamb")
 
@@ -332,9 +323,7 @@ def test_store_product_reads_editions_and_links(
     source_factory: type[FakeSource],
 ) -> None:
     """Editions, distributions, critic reviews and outbound links are parsed."""
-    client = HumbleBundleClient(
-        source=source_factory({"store/cult-of-the-lamb": PRODUCT_PAGE})
-    )
+    client = HumbleBundleClient(source=source_factory({"store/cult-of-the-lamb": PRODUCT_PAGE}))
 
     product = client.store_product("cult-of-the-lamb")
 
@@ -427,9 +416,7 @@ def test_age_gate_can_be_disabled() -> None:
 
 def test_age_gate_without_cookie_support_raises() -> None:
     """A transport without ``set_cookie`` cannot answer the gate."""
-    client = HumbleBundleClient(
-        source=FakeSource({"store/monster-hunter-wilds": AGE_GATE_PAGE})
-    )
+    client = HumbleBundleClient(source=FakeSource({"store/monster-hunter-wilds": AGE_GATE_PAGE}))
 
     with pytest.raises(AgeVerificationError):
         client.store_product("monster-hunter-wilds")
@@ -549,9 +536,7 @@ def test_store_search_sends_sort_and_filters() -> None:
     assert fields["_1_hitsPerPage"] == "50"
     assert fields["_1_sort"] == "top-discounts"
     filters = json.loads(fields["_1_filters"])
-    assert filters == {
-        "refinementList": {"genres": ["rpg"], "platforms": ["windows"]}
-    }
+    assert filters == {"refinementList": {"genres": ["rpg"], "platforms": ["windows"]}}
     assert results.sort == "top-discounts"
     assert results.refinements == {"genres": ("rpg",), "platforms": ("windows",)}
 
@@ -613,9 +598,7 @@ def test_store_search_reports_a_failed_search() -> None:
         def post_text(self, *args: object, **kwargs: object) -> str:
             return "1:" + json.dumps(failure) + "\n"
 
-    client = HumbleBundleClient(
-        source=FailingSource({}), store_search_action="a" * 40
-    )
+    client = HumbleBundleClient(source=FailingSource({}), store_search_action="a" * 40)
 
     with pytest.raises(PageDataError, match="boom"):
         client.store_search("cult")
@@ -683,9 +666,7 @@ def test_store_product_to_dict_is_json_safe(
     source_factory: type[FakeSource],
 ) -> None:
     """The product detail serialises nested editions, links and reviews."""
-    client = HumbleBundleClient(
-        source=source_factory({"store/cult-of-the-lamb": PRODUCT_PAGE})
-    )
+    client = HumbleBundleClient(source=source_factory({"store/cult-of-the-lamb": PRODUCT_PAGE}))
 
     payload = client.store_product("cult-of-the-lamb").to_dict()
 

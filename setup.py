@@ -9,4 +9,3 @@ release scripts in this repository keep working. New tooling should use
 from setuptools import setup
 
 setup()
-

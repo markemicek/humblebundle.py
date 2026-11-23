@@ -30,22 +30,14 @@ def make_page(rows: Mapping[str, Any] | Iterable[Any]) -> str:
     stream = "".join(f"{row_id}:{json.dumps(value)}\n" for row_id, value in rows.items())
     chunk = json.dumps(stream)
     return (
-        "<!doctype html><html><body>"
-        f"<script>self.__next_f.push([1,{chunk}])</script>"
-        "</body></html>"
+        f"<!doctype html><html><body><script>self.__next_f.push([1,{chunk}])</script></body></html>"
     )
 
 
 def feed_page(*values: Any) -> str:
     """Build a category page whose ``feedItems`` wrap ``values``."""
     return make_page(
-        [
-            {
-                "feedItems": [
-                    {"relationTo": "algolia-hit", "value": value} for value in values
-                ]
-            }
-        ]
+        [{"feedItems": [{"relationTo": "algolia-hit", "value": value} for value in values]}]
     )
 
 

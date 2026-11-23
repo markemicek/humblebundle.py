@@ -34,8 +34,11 @@ license = { file = "LICENSE.txt" }
 dev = [
   "pytest>=8",
   "pytest-cov>=5",
-  "mypy>=1.11",
-  "ruff>=0.6",
+  # Pinned: an unpinned ruff/mypy silently changes the rules CI enforces
+  # (ruff 0.17 enables new UP/B/SIM/RUF checks and a new formatter), which
+  # turns unrelated PRs red. Keep these in sync with .pre-commit-config.yaml.
+  "mypy==1.11.2",
+  "ruff==0.17.6",
 ]
 
 [project.scripts]
@@ -133,3 +136,8 @@ check_untyped_defs = true
 
 [tool.ruff.lint.isort]
 known-first-party = ["humblebundle"]
+
+[tool.ruff.format]
+# Documentation code blocks are hand-aligned for readability (column-aligned
+# trailing comments); let the formatter govern Python sources only.
+exclude = ["**/*.md"]

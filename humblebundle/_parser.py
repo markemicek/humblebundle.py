@@ -92,7 +92,6 @@ class HtmlSource(Protocol):
         ...
 
 
-
 def load_rows(source: HtmlSource, path_or_url: str) -> Rows:
     """Fetch a page and return its fully resolved flight rows.
 
@@ -295,9 +294,7 @@ def store_sections(rows: Rows) -> tuple[Mapping[str, Any], ...]:
             continue
         if id(node) in seen:
             continue
-        if isinstance(node.get("feedItems"), list) and isinstance(
-            node.get("header"), Mapping
-        ):
+        if isinstance(node.get("feedItems"), list) and isinstance(node.get("header"), Mapping):
             seen.add(id(node))
             sections.append(node)
     return tuple(sections)
@@ -356,11 +353,7 @@ def looks_like_store_product(node: Mapping[str, Any]) -> bool:
         False
     """
     distributions = node.get("distributions")
-    return (
-        isinstance(distributions, list)
-        and "title" in node
-        and ("slug" in node or "key" in node)
-    )
+    return isinstance(distributions, list) and "title" in node and ("slug" in node or "key" in node)
 
 
 def store_product_detail(rows: Rows, url: str) -> Mapping[str, Any]:
@@ -438,8 +431,9 @@ def search_block(rows: Rows, query: str = "") -> Mapping[str, Any]:
     label = f"search results for {query!r}" if query else "store products"
     return find_object(
         rows,
-        lambda node: isinstance(node.get("products"), list)
-        and isinstance(node.get("pagination"), Mapping),
+        lambda node: (
+            isinstance(node.get("products"), list) and isinstance(node.get("pagination"), Mapping)
+        ),
         scoring=lambda node: len(node["products"]),
         description=label,
     )

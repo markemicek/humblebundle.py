@@ -108,7 +108,7 @@ class Category(str, Enum):
     ALL = "all"
 
     @classmethod
-    def coerce(cls, value: "Category | str | None") -> "Category":
+    def coerce(cls, value: Category | str | None) -> Category:
         """Return ``value`` as a :class:`Category` (``None`` means games).
 
         Args:
@@ -152,7 +152,7 @@ class StoreSort(str, Enum):
     NEWEST = "newest"
 
     @classmethod
-    def coerce(cls, value: "StoreSort | str | None") -> "StoreSort":
+    def coerce(cls, value: StoreSort | str | None) -> StoreSort:
         """Return ``value`` as a :class:`StoreSort` (``None`` means relevance).
 
         Args:
@@ -202,7 +202,7 @@ class Money:
     currency: str | None = None
 
     @classmethod
-    def from_payload(cls, payload: Any) -> "Money | None":
+    def from_payload(cls, payload: Any) -> Money | None:
         """Build a :class:`Money` from any price shape, or return ``None``.
 
         Args:
@@ -315,9 +315,7 @@ class Product:
     """
 
     key: str = field(metadata={"doc": "Stable machine key (product key, slug or id)."})
-    title: str | None = field(
-        default=None, metadata={"doc": "Human-readable display title."}
-    )
+    title: str | None = field(default=None, metadata={"doc": "Human-readable display title."})
     raw: Mapping[str, Any] = field(
         default_factory=dict,
         repr=False,
@@ -383,7 +381,7 @@ class Tier:
     key: str = field(metadata={"doc": "Tier id (or sku) from the bundle page."})
     name: str | None = field(default=None, metadata={"doc": "Tier display name."})
     price: Money | None = field(default=None, metadata={"doc": "Tier price."})
-    items: tuple["BundleItem", ...] = field(
+    items: tuple[BundleItem, ...] = field(
         default=(), metadata={"doc": "Items included at this tier."}
     )
     raw: Mapping[str, Any] = field(
@@ -407,7 +405,7 @@ class Tier:
         return f"Tier({label!r}, {len(self.items)} items)"
 
     @classmethod
-    def from_payload(cls, payload: Mapping[str, Any], *, position: int = 0) -> "Tier":
+    def from_payload(cls, payload: Mapping[str, Any], *, position: int = 0) -> Tier:
         """Build a tier (and its items) from a bundle page ``tiers`` entry."""
         items: list[BundleItem] = []
         for entry in payload.get("bundleItems") or ():
@@ -464,9 +462,7 @@ class BundleItem(Product):
     media: tuple[str, ...] = field(
         default=(), metadata={"doc": "Image and video URLs from the carousel."}
     )
-    carousel: tuple[Any, ...] = field(
-        default=(), metadata={"doc": "Raw carousel entries."}
-    )
+    carousel: tuple[Any, ...] = field(default=(), metadata={"doc": "Raw carousel entries."})
     tpkd_skus: tuple[str, ...] = field(
         default=(), metadata={"doc": "Third-party key delivery SKUs."}
     )
@@ -481,7 +477,7 @@ class BundleItem(Product):
         return self.msrp.currency if self.msrp else None
 
     @property
-    def Title(self) -> str | None:  # noqa: N802 - legacy attribute name
+    def Title(self) -> str | None:
         """Alias of :attr:`title`, kept for backwards compatibility."""
         return self.title
 
@@ -491,7 +487,7 @@ class BundleItem(Product):
         item: Mapping[str, Any],
         *,
         tier: Mapping[str, Any] | None = None,
-    ) -> "BundleItem | None":
+    ) -> BundleItem | None:
         """Build an item from a ````bundleItems`` entry, or ``None``."""
         key = item.get("key") or item.get("id")
         if not key:
@@ -549,30 +545,22 @@ class Bundle(Product):
         default=None, metadata={"doc": "Bundle category (games, books, software)."}
     )
     product_type: str | None = field(default=None, metadata={"doc": "Site product type."})
-    description: str | None = field(
-        default=None, metadata={"doc": "Long marketing description."}
-    )
+    description: str | None = field(default=None, metadata={"doc": "Long marketing description."})
     headline: str | None = field(default=None, metadata={"doc": "Short tagline."})
     bundle_types: tuple[str, ...] = field(
         default=(), metadata={"doc": "Every category the bundle belongs to."}
     )
     logo_image_url: str | None = field(default=None, metadata={"doc": "Logo image URL."})
     thumbnail: str | None = field(default=None, metadata={"doc": "Thumbnail image URL."})
-    title_image_url: str | None = field(
-        default=None, metadata={"doc": "Wide title image URL."}
-    )
+    title_image_url: str | None = field(default=None, metadata={"doc": "Wide title image URL."})
     items_count: int | None = field(
         default=None, metadata={"doc": "Number of items in the bundle."}
     )
     included_item_titles: tuple[str, ...] = field(
         default=(), metadata={"doc": "Titles of the items in the bundle."}
     )
-    price: Money | None = field(
-        default=None, metadata={"doc": "Current price from the feed."}
-    )
-    base_price: Money | None = field(
-        default=None, metadata={"doc": "Pre-discount price."}
-    )
+    price: Money | None = field(default=None, metadata={"doc": "Current price from the feed."})
+    base_price: Money | None = field(default=None, metadata={"doc": "Pre-discount price."})
     retail_value: Money | None = field(
         default=None, metadata={"doc": "Combined retail value of the contents."}
     )
@@ -591,9 +579,7 @@ class Bundle(Product):
     end_date: datetime | None = field(
         default=None, metadata={"doc": "Sale end (timezone-aware UTC)."}
     )
-    num_sold: int | None = field(
-        default=None, metadata={"doc": "Number of bundles sold."}
-    )
+    num_sold: int | None = field(default=None, metadata={"doc": "Number of bundles sold."})
     tiers: tuple[Tier, ...] = field(
         default=(),
         metadata={"doc": "Pricing tiers (only on bundles loaded from a bundle page)."},
@@ -635,7 +621,7 @@ class Bundle(Product):
         needle = platform.strip().lower()
         return any(value.lower() == needle for value in self.platforms)
 
-    def items(self) -> "ProductCollection[BundleItem]":
+    def items(self) -> ProductCollection[BundleItem]:
         """Fetch the items contained in this bundle.
 
         The bundle is asked for its items through the client that created it.
@@ -660,7 +646,7 @@ class Bundle(Product):
 
         return HumbleBundleClient().items(self)
 
-    def stepin(self) -> "ProductCollection[BundleItem]":
+    def stepin(self) -> ProductCollection[BundleItem]:
         """Deprecated alias of :meth:`items`."""
         warnings.warn(
             "Bundle.stepin() is deprecated; use Bundle.items() instead.",
@@ -675,7 +661,7 @@ class Bundle(Product):
         feed_item: Any,
         *,
         client: Any = None,
-    ) -> "Bundle | None":
+    ) -> Bundle | None:
         """Build a bundle from one ``feedItems`` entry of a category page.
 
         Args:
@@ -738,7 +724,7 @@ class Bundle(Product):
         *,
         requested: str | None = None,
         client: Any = None,
-    ) -> "Bundle":
+    ) -> Bundle:
         """Build a bundle from the detail object of a bundle page.
 
         Args:
@@ -799,13 +785,9 @@ class ChoiceGame(Product):
         product_url: Absolute URL of the game.
     """
 
-    description: str | None = field(
-        default=None, metadata={"doc": "Marketing description."}
-    )
+    description: str | None = field(default=None, metadata={"doc": "Marketing description."})
     thumbnail: str | None = field(default=None, metadata={"doc": "Thumbnail image URL."})
-    price: Money | None = field(
-        default=None, metadata={"doc": "Current Humble Choice price."}
-    )
+    price: Money | None = field(default=None, metadata={"doc": "Current Humble Choice price."})
     developers: tuple[str, ...] = field(default=(), metadata={"doc": "Developer names."})
     genres: tuple[str, ...] = field(default=(), metadata={"doc": "Genre names."})
     delivery_methods: tuple[str, ...] = field(
@@ -814,15 +796,9 @@ class ChoiceGame(Product):
     platforms: tuple[str, ...] = field(
         default=(), metadata={"doc": "Platform names (windows, ...)."}
     )
-    media: tuple[str, ...] = field(
-        default=(), metadata={"doc": "Image and video URLs."}
-    )
-    product_url: str | None = field(
-        default=None, metadata={"doc": "Absolute game URL."}
-    )
-    parent_url: str | None = field(
-        default=None, metadata={"doc": "Humble Choice membership URL."}
-    )
+    media: tuple[str, ...] = field(default=(), metadata={"doc": "Image and video URLs."})
+    product_url: str | None = field(default=None, metadata={"doc": "Absolute game URL."})
+    parent_url: str | None = field(default=None, metadata={"doc": "Humble Choice membership URL."})
     product_type: str | None = field(default=None, metadata={"doc": "Site product type."})
     end_date: datetime | None = field(
         default=None, metadata={"doc": "End of the availability window."}
@@ -843,7 +819,7 @@ class ChoiceGame(Product):
         *,
         media_items: Iterable[Mapping[str, Any]] = (),
         parent_url: str | None = MEMBERSHIP_URL,
-    ) -> "ChoiceGame | None":
+    ) -> ChoiceGame | None:
         """Build a game from a ``subscriptionProducts`` entry, or ``None``."""
         key = product.get("id")
         if not key:
@@ -902,9 +878,7 @@ class HumbleChoice(Mapping[str, ChoiceGame]):
 
     month: str | None = field(default=None, metadata={"doc": "Month label."})
     year: int | None = field(default=None, metadata={"doc": "Year the games were offered."})
-    url: str | None = field(
-        default=MEMBERSHIP_URL, metadata={"doc": "Humble Choice page URL."}
-    )
+    url: str | None = field(default=MEMBERSHIP_URL, metadata={"doc": "Humble Choice page URL."})
     games: Mapping[str, ChoiceGame] = field(
         default_factory=dict, metadata={"doc": "Game key to ChoiceGame mapping."}
     )
@@ -985,18 +959,15 @@ class ProductCollection(Mapping[str, ProductT], Generic[ProductT]):
     @property
     def titles(self) -> dict[str, str]:
         """Return a ``key -> title`` mapping."""
-        return {
-            key: product.title or key for key, product in self._items.items()
-        }
+        return {key: product.title or key for key, product in self._items.items()}
 
     def to_dict(self, *, include_raw: bool = False) -> dict[str, dict[str, Any]]:
         """Return every product as a JSON-serialisable dictionary."""
         return {
-            key: product.to_dict(include_raw=include_raw)
-            for key, product in self._items.items()
+            key: product.to_dict(include_raw=include_raw) for key, product in self._items.items()
         }
 
-    def search(self, query: str) -> "ProductCollection[ProductT]":
+    def search(self, query: str) -> ProductCollection[ProductT]:
         """Return the products whose key or title contains ``query``.
 
         Matching is case-insensitive.
@@ -1029,7 +1000,7 @@ class StoreLink:
         return {"title": self.title, "url": self.url}
 
     @classmethod
-    def from_payload(cls, payload: Mapping[str, Any]) -> "StoreLink | None":
+    def from_payload(cls, payload: Mapping[str, Any]) -> StoreLink | None:
         """Build a link from an ``otherLinks`` entry, or ``None``."""
         url = payload.get("link") or payload.get("url") or payload.get("href")
         title = payload.get("title") or payload.get("label")
@@ -1059,7 +1030,7 @@ class CriticReview:
         }
 
     @classmethod
-    def from_payload(cls, payload: Mapping[str, Any]) -> "CriticReview | None":
+    def from_payload(cls, payload: Mapping[str, Any]) -> CriticReview | None:
         """Build a review from a ``criticReviews`` entry, or ``None``."""
         source = _opt_str(payload.get("source"))
         score = _opt_str(payload.get("score"))
@@ -1123,7 +1094,7 @@ class StoreDistribution:
         }
 
     @classmethod
-    def from_payload(cls, payload: Mapping[str, Any]) -> "StoreDistribution | None":
+    def from_payload(cls, payload: Mapping[str, Any]) -> StoreDistribution | None:
         """Build a distribution from a ``distributions`` entry, or ``None``."""
         key = payload.get("sku") or payload.get("id")
         if not key:
@@ -1152,9 +1123,7 @@ class StoreEdition:
     name: str | None = field(default=None, metadata={"doc": "Edition display name."})
     sku: str | None = field(default=None, metadata={"doc": "Edition SKU."})
     price: Money | None = field(default=None, metadata={"doc": "Current edition price."})
-    base_price: Money | None = field(
-        default=None, metadata={"doc": "Pre-discount edition price."}
-    )
+    base_price: Money | None = field(default=None, metadata={"doc": "Pre-discount edition price."})
     available: bool | None = field(
         default=None, metadata={"doc": "Whether the edition can be purchased."}
     )
@@ -1177,7 +1146,7 @@ class StoreEdition:
         return data
 
     @classmethod
-    def from_payload(cls, payload: Mapping[str, Any]) -> "StoreEdition | None":
+    def from_payload(cls, payload: Mapping[str, Any]) -> StoreEdition | None:
         """Build an edition from an ``editions`` entry, or ``None``."""
         key = (
             payload.get("key")
@@ -1200,9 +1169,7 @@ class StoreEdition:
             price=Money.from_payload(
                 payload.get("price") or payload.get("currentPrice") or payload.get("displayPrice")
             ),
-            base_price=Money.from_payload(
-                payload.get("basePrice") or payload.get("originalPrice")
-            ),
+            base_price=Money.from_payload(payload.get("basePrice") or payload.get("originalPrice")),
             available=_opt_bool(
                 payload.get("available")
                 if payload.get("available") is not None
@@ -1244,9 +1211,7 @@ class StoreProduct(Product):
     category: str | None = field(default=None, metadata={"doc": "Site category."})
     product_type: str | None = field(default=None, metadata={"doc": "Site product type."})
     thumbnail: str | None = field(default=None, metadata={"doc": "Card image URL."})
-    title_image_url: str | None = field(
-        default=None, metadata={"doc": "Wide title image URL."}
-    )
+    title_image_url: str | None = field(default=None, metadata={"doc": "Wide title image URL."})
     platforms: tuple[str, ...] = field(
         default=(), metadata={"doc": "Platform names (windows, switch, ...)."}
     )
@@ -1293,7 +1258,7 @@ class StoreProduct(Product):
         return max(0, round((base - current) / base * 100))
 
     @classmethod
-    def from_payload(cls, payload: Any) -> "StoreProduct | None":
+    def from_payload(cls, payload: Any) -> StoreProduct | None:
         """Build a store product from one listing entry, or ``None``.
 
         Args:
@@ -1350,9 +1315,7 @@ class StoreProductDetail(StoreProduct):
     available editions.
     """
 
-    description: str | None = field(
-        default=None, metadata={"doc": "Marketing description (HTML)."}
-    )
+    description: str | None = field(default=None, metadata={"doc": "Marketing description (HTML)."})
     description_text: str | None = field(
         default=None, metadata={"doc": "Marketing description as plain text."}
     )
@@ -1365,33 +1328,23 @@ class StoreProductDetail(StoreProduct):
     media: tuple[str, ...] = field(
         default=(), metadata={"doc": "Image and YouTube URLs from the carousel."}
     )
-    carousel: tuple[Any, ...] = field(
-        default=(), metadata={"doc": "Raw carousel entries."}
-    )
+    carousel: tuple[Any, ...] = field(default=(), metadata={"doc": "Raw carousel entries."})
     distributions: tuple[StoreDistribution, ...] = field(
         default=(), metadata={"doc": "Ways the product is delivered."}
     )
-    editions: tuple[StoreEdition, ...] = field(
-        default=(), metadata={"doc": "Available editions."}
-    )
+    editions: tuple[StoreEdition, ...] = field(default=(), metadata={"doc": "Available editions."})
     critic_reviews: tuple[CriticReview, ...] = field(
         default=(), metadata={"doc": "Critic reviews."}
     )
-    links: tuple[StoreLink, ...] = field(
-        default=(), metadata={"doc": "Outbound product links."}
-    )
+    links: tuple[StoreLink, ...] = field(default=(), metadata={"doc": "Outbound product links."})
     dlc: bool | None = field(
         default=None, metadata={"doc": "Whether the product is downloadable content."}
     )
     dlc_base_game: str | None = field(
         default=None, metadata={"doc": "Base game required by this DLC."}
     )
-    release_tag: str | None = field(
-        default=None, metadata={"doc": "Release tag such as preorder."}
-    )
-    released_at: datetime | None = field(
-        default=None, metadata={"doc": "Release date (UTC)."}
-    )
+    release_tag: str | None = field(default=None, metadata={"doc": "Release tag such as preorder."})
+    released_at: datetime | None = field(default=None, metadata={"doc": "Release date (UTC)."})
     release_end: datetime | None = field(
         default=None, metadata={"doc": "End of the release window (UTC)."}
     )
@@ -1445,7 +1398,7 @@ class StoreProductDetail(StoreProduct):
         *,
         pricing: Mapping[str, Any] | None = None,
         requested: str | None = None,
-    ) -> "StoreProductDetail":
+    ) -> StoreProductDetail:
         """Build a store product from the detail object of its page.
 
         Args:
@@ -1461,11 +1414,7 @@ class StoreProductDetail(StoreProduct):
         """
         slug = _opt_str(data.get("slug"))
         key = (
-            _opt_str(data.get("key"))
-            or slug
-            or _opt_str(data.get("id"))
-            or requested
-            or "product"
+            _opt_str(data.get("key")) or slug or _opt_str(data.get("id")) or requested or "product"
         )
         url = absolute_url(f"/store/{slug}") if slug else absolute_url(requested)
 
@@ -1512,16 +1461,11 @@ class StoreProductDetail(StoreProduct):
         carousel = tuple(data.get("carousel") or ())
 
         delivery_methods = tuple(
-            dict.fromkeys(
-                distribution.via for distribution in distributions if distribution.via
-            )
+            dict.fromkeys(distribution.via for distribution in distributions if distribution.via)
         )
 
         available = None
-        if (
-            data.get("unavailable") is not None
-            or data.get("isAvailableInThisCountry") is not None
-        ):
+        if data.get("unavailable") is not None or data.get("isAvailableInThisCountry") is not None:
             available = bool(data.get("isAvailableInThisCountry", True)) and not bool(
                 data.get("unavailable")
             )
@@ -1543,9 +1487,7 @@ class StoreProductDetail(StoreProduct):
             platforms=text_list(data.get("platforms")),
             delivery_methods=delivery_methods,
             tag=_opt_str(data.get("releaseTag")),
-            price=Money.from_payload(
-                pricing.get("currentPrice") or pricing.get("price")
-            ),
+            price=Money.from_payload(pricing.get("currentPrice") or pricing.get("price")),
             base_price=Money.from_payload(pricing.get("basePrice")),
             on_sale=_opt_bool(pricing.get("isSale")),
             valid_until=parse_datetime(pricing.get("validUntil")),
@@ -1598,7 +1540,7 @@ class StorePromotion(Product):
     thumbnail: str | None = field(default=None, metadata={"doc": "Card thumbnail URL."})
 
     @classmethod
-    def from_payload(cls, payload: Any) -> "StorePromotion | None":
+    def from_payload(cls, payload: Any) -> StorePromotion | None:
         """Build a promotion from one landing-page entry, or ``None``."""
         if not isinstance(payload, Mapping):
             return None
@@ -1628,9 +1570,7 @@ class StoreSection:
     key: str = field(metadata={"doc": "Stable section key derived from its label."})
     title: str | None = field(default=None, metadata={"doc": "Section display title."})
     layout: str | None = field(default=None, metadata={"doc": "Section layout style."})
-    card_count: int | None = field(
-        default=None, metadata={"doc": "Cards per row, when published."}
-    )
+    card_count: int | None = field(default=None, metadata={"doc": "Cards per row, when published."})
     products: tuple[StoreProduct, ...] = field(
         default=(), metadata={"doc": "Products in this section."}
     )
@@ -1656,18 +1596,12 @@ class StoreSection:
         return f"StoreSection({label!r}, {len(self.products)} products)"
 
     @classmethod
-    def from_payload(
-        cls, payload: Mapping[str, Any], *, position: int = 0
-    ) -> "StoreSection":
+    def from_payload(cls, payload: Mapping[str, Any], *, position: int = 0) -> StoreSection:
         """Build a section (and its products) from one store page block."""
         header = payload.get("header")
         header = header if isinstance(header, Mapping) else {}
         title = _opt_str(header.get("title")) or _opt_str(payload.get("itemListName"))
-        key = (
-            slugify(payload.get("itemListName"))
-            or slugify(title)
-            or f"section-{position}"
-        )
+        key = slugify(payload.get("itemListName")) or slugify(title) or f"section-{position}"
 
         products: dict[str, StoreProduct] = {}
         for entry in payload.get("feedItems") or ():
@@ -1793,7 +1727,7 @@ class Store(Mapping[str, StoreProduct]):
         url: str | None = None,
         raw: Mapping[str, Any] | None = None,
         client: Any = None,
-    ) -> "Store":
+    ) -> Store:
         """Build a store page from its parsed sections and promotions."""
         parsed_sections = tuple(
             StoreSection.from_payload(section, position=position)
@@ -1852,9 +1786,7 @@ class StoreSearch(Mapping[str, StoreProduct]):
     pages: int = field(default=0, metadata={"doc": "Number of available pages."})
     total: int = field(default=0, metadata={"doc": "Total number of matches."})
     per_page: int = field(default=0, metadata={"doc": "Products requested per page."})
-    sort: str | None = field(
-        default=None, metadata={"doc": "Sort order sent to the site."}
-    )
+    sort: str | None = field(default=None, metadata={"doc": "Sort order sent to the site."})
     refinements: Mapping[str, tuple[str, ...]] = field(
         default_factory=dict, metadata={"doc": "Applied filters by facet name."}
     )
@@ -1911,7 +1843,7 @@ class StoreSearch(Mapping[str, StoreProduct]):
         """Whether an earlier page exists."""
         return self.page > 1
 
-    def next_page(self) -> "StoreSearch":
+    def next_page(self) -> StoreSearch:
         """Fetch the following page of results.
 
         Returns:
@@ -1924,7 +1856,7 @@ class StoreSearch(Mapping[str, StoreProduct]):
             raise ValueError(f"page {self.page} is the last page of the results")
         return self._page(self.page + 1)
 
-    def previous_page(self) -> "StoreSearch":
+    def previous_page(self) -> StoreSearch:
         """Fetch the previous page of results.
 
         Returns:
@@ -1937,7 +1869,7 @@ class StoreSearch(Mapping[str, StoreProduct]):
             raise ValueError(f"page {self.page} is the first page of the results")
         return self._page(self.page - 1)
 
-    def _page(self, number: int) -> "StoreSearch":
+    def _page(self, number: int) -> StoreSearch:
         client = self._client
         if client is None:
             from .client import HumbleBundleClient
@@ -1980,7 +1912,7 @@ class StoreSearch(Mapping[str, StoreProduct]):
         refinements: Mapping[str, Iterable[str]] | None = None,
         url: str | None = None,
         client: Any = None,
-    ) -> "StoreSearch":
+    ) -> StoreSearch:
         """Build a search page from the parsed search block."""
         pagination = block.get("pagination")
         pagination = pagination if isinstance(pagination, Mapping) else {}

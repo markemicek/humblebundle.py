@@ -214,9 +214,7 @@ class HttpClient:
             else:
                 if status in _RETRY_STATUS and attempt < self.retries:
                     delay = self._retry_delay(retry_after, attempt)
-                    logger.debug(
-                        "HTTP %d from %s; retrying in %.2fs", status, url, delay
-                    )
+                    logger.debug("HTTP %d from %s; retrying in %.2fs", status, url, delay)
                     self._sleep(delay)
                     continue
 
@@ -265,9 +263,7 @@ class HttpClient:
         chunks: list[str] = []
         for name, value in fields:
             chunks.append(
-                f"--{boundary}\r\n"
-                f'Content-Disposition: form-data; name="{name}"\r\n\r\n'
-                f"{value}\r\n"
+                f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
             )
         chunks.append(f"--{boundary}--\r\n")
         body = "".join(chunks).encode("utf-8")
@@ -279,9 +275,7 @@ class HttpClient:
         }
 
         connection_class = (
-            http.client.HTTPSConnection
-            if parts.scheme == "https"
-            else http.client.HTTPConnection
+            http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
         )
         connection = connection_class(parts.netloc, timeout=self.timeout)
         try:
@@ -308,7 +302,7 @@ class HttpClient:
         """Close the underlying session."""
         self._session.close()
 
-    def __enter__(self) -> "HttpClient":
+    def __enter__(self) -> HttpClient:
         return self
 
     def __exit__(self, *exc_info: Any) -> None:

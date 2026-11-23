@@ -16,13 +16,13 @@ from humblebundle._rsc import (
 
 def test_extract_flight_concatenates_chunks() -> None:
     html = (
-        "<html><script>self.__next_f.push([1,\"1:{\\\"a\\\":1}\\n\"])</script>"
-        "<script>self.__next_f.push([1,\"2:{\\\"b\\\":2}\\n\"])</script></html>"
+        '<html><script>self.__next_f.push([1,"1:{\\"a\\":1}\\n"])</script>'
+        '<script>self.__next_f.push([1,"2:{\\"b\\":2}\\n"])</script></html>'
     )
 
     flight = extract_flight(html)
 
-    assert flight == "1:{\"a\":1}\n2:{\"b\":2}\n"
+    assert flight == '1:{"a":1}\n2:{"b":2}\n'
 
 
 def test_extract_flight_returns_empty_string_without_payload() -> None:
@@ -31,8 +31,7 @@ def test_extract_flight_returns_empty_string_without_payload() -> None:
 
 def test_extract_flight_skips_invalid_chunks() -> None:
     html = (
-        f"<script>{FLIGHT_MARKER}not-json</script>"
-        '<script>self.__next_f.push([1,"1:1\\n"])</script>'
+        f'<script>{FLIGHT_MARKER}not-json</script><script>self.__next_f.push([1,"1:1\\n"])</script>'
     )
 
     assert extract_flight(html) == "1:1\n"
@@ -69,9 +68,7 @@ def test_resolve_follows_row_references() -> None:
 
 
 def test_resolve_follows_reference_paths() -> None:
-    rows = parse_flight(
-        '1:["$","div",null,{"children":"hi"}]\n2:"$1:props:children"\n'
-    )
+    rows = parse_flight('1:["$","div",null,{"children":"hi"}]\n2:"$1:props:children"\n')
 
     assert resolve(rows)["2"] == "hi"
 

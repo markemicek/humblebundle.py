@@ -485,9 +485,7 @@ def test_json_output_escapes_unencodable_text(monkeypatch) -> None:
             pass
 
     store = Store(
-        products=ProductCollection(
-            {"kh": StoreProduct(key="kh", title="KINGDOM HEARTS [I～III]")}
-        )
+        products=ProductCollection({"kh": StoreProduct(key="kh", title="KINGDOM HEARTS [I～III]")})
     )
     stream = NarrowStdout()
     monkeypatch.setattr(sys, "stdout", stream)
@@ -497,4 +495,3 @@ def test_json_output_escapes_unencodable_text(monkeypatch) -> None:
     written = "".join(stream.parts)
     assert "\\uff5e" in written
     assert "KINGDOM HEARTS" in written
-

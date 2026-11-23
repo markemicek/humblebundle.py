@@ -45,7 +45,9 @@ NORMALIZED = "humblebundle_py"
 
 
 def version():
-    text = open(os.path.join(ROOT, "humblebundle", "__init__.py"), encoding="utf-8").read()
+    init = os.path.join(ROOT, "humblebundle", "__init__.py")
+    with open(init, encoding="utf-8") as handle:
+        text = handle.read()
     return re.search(r'__version__\s*=\s*"([^"]+)"', text).group(1)
 
 

@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from conftest import feed_page, make_page
 from humblebundle import (
     Bundle,
     BundleNotFoundError,
@@ -15,8 +16,6 @@ from humblebundle import (
     HumbleBundleError,
     PageDataError,
 )
-
-from conftest import feed_page, make_page
 
 BUNDLE_VALUE = {
     "productKey": "survivalfittest_bundle",
@@ -278,9 +277,7 @@ def test_page_without_feed_block_raises(source_factory) -> None:
 
 
 def test_page_without_bundle_detail_raises(source_factory) -> None:
-    client = HumbleBundleClient(
-        source=source_factory({"games/x": make_page([{"unrelated": 1}])})
-    )
+    client = HumbleBundleClient(source=source_factory({"games/x": make_page([{"unrelated": 1}])}))
 
     with pytest.raises(BundleNotFoundError, match="bundle data"):
         client.bundle("x")

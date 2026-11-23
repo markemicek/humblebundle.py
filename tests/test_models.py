@@ -67,7 +67,7 @@ def test_product_mapping_protocol() -> None:
     assert bundle["title"] == "Bundle"
     assert "title" in bundle
     assert bundle.get("missing", "fallback") == "fallback"
-    assert "raw" not in bundle.keys()
+    assert "raw" not in bundle
     assert dict(bundle)["title"] == "Bundle"
     assert json.loads(json.dumps(bundle.to_dict()))["title"] == "Bundle"
 

@@ -48,9 +48,9 @@ from ._parser import (
     search_action_from_script,
     search_block,
     store_landing,
+    store_price_block,
     store_product_detail,
     store_promotions,
-    store_price_block,
     store_sections,
 )
 from ._values import BASE_URL, utcnow
@@ -273,7 +273,7 @@ class HumbleBundleClient:
         if callable(close):
             close()
 
-    def __enter__(self) -> "HumbleBundleClient":
+    def __enter__(self) -> HumbleBundleClient:
         return self
 
     def __exit__(self, *exc_info: Any) -> None:
@@ -416,9 +416,7 @@ class HumbleBundleClient:
         rows = load_rows(self._http, "membership")
         block = choice_block(rows)
 
-        media_items = [
-            item for item in block.get("mediaItems") or () if isinstance(item, Mapping)
-        ]
+        media_items = [item for item in block.get("mediaItems") or () if isinstance(item, Mapping)]
         games: dict[str, ChoiceGame] = {}
         for product in block.get("subscriptionProducts") or ():
             if not isinstance(product, Mapping):
@@ -469,9 +467,7 @@ class HumbleBundleClient:
         sections = store_sections(rows)
         raw = store_landing(rows)
         if not sections and not raw:
-            raise PageDataError(
-                f"{self.absolute_url(target)} does not expose any store products"
-            )
+            raise PageDataError(f"{self.absolute_url(target)} does not expose any store products")
 
         return Store.from_page(
             sections,
@@ -542,9 +538,7 @@ class HumbleBundleClient:
         rows = rows_from_html(html, target)
         data = store_product_detail(rows, target)
         pricing = store_price_block(rows, data.get("sku"))
-        return StoreProductDetail.from_page(
-            data, pricing=pricing, requested=str(slug_or_url)
-        )
+        return StoreProductDetail.from_page(data, pricing=pricing, requested=str(slug_or_url))
 
     def store_search(
         self,
@@ -616,9 +610,7 @@ class HumbleBundleClient:
         ]
         if refinements:
             filters = {
-                "refinementList": {
-                    name: list(values) for name, values in refinements.items()
-                }
+                "refinementList": {name: list(values) for name, values in refinements.items()}
             }
             fields.append(("_1_filters", json.dumps(filters)))
         if sort_order.request_value:
@@ -785,9 +777,7 @@ class HumbleBundleClient:
                     "recaptcha_challenge and recaptcha_response"
                 )
             if body.get("requires_2fa") or body.get("requires_authy"):
-                raise AuthenticationError(
-                    "humblebundle.com requires a 2FA code; pass authy_token"
-                )
+                raise AuthenticationError("humblebundle.com requires a 2FA code; pass authy_token")
 
 
 class AsyncHumbleBundleClient:
@@ -852,9 +842,7 @@ class AsyncHumbleBundleClient:
         birthdate: str | None = None,
     ) -> StoreProductDetail:
         """Asynchronous version of :meth:`HumbleBundleClient.store_product`."""
-        return await asyncio.to_thread(
-            self._client.store_product, slug_or_url, birthdate=birthdate
-        )
+        return await asyncio.to_thread(self._client.store_product, slug_or_url, birthdate=birthdate)
 
     async def store_search(
         self,
@@ -887,7 +875,7 @@ class AsyncHumbleBundleClient:
         """Release the underlying HTTP session."""
         self._client.close()
 
-    async def __aenter__(self) -> "AsyncHumbleBundleClient":
+    async def __aenter__(self) -> AsyncHumbleBundleClient:
         return self
 
     async def __aexit__(self, *exc_info: Any) -> None:

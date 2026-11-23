@@ -190,7 +190,7 @@ def test_set_cookie_writes_to_the_session() -> None:
 class FakePostConnection:
     """Stand-in for :class:`http.client.HTTPSConnection`."""
 
-    instances: list["FakePostConnection"] = []
+    instances: list[FakePostConnection] = []
     status = 200
     payload = b"payload"
 
@@ -204,19 +204,19 @@ class FakePostConnection:
         self.closed = False
         FakePostConnection.instances.append(self)
 
-    def request(self, method, path, body=None, headers=None) -> None:  # noqa: ANN001
+    def request(self, method, path, body=None, headers=None) -> None:
         self.method = method
         self.path = path
         self.request_body = body or b""
         self.headers = dict(headers or {})
 
-    def getresponse(self):  # noqa: ANN201
+    def getresponse(self):
         connection = self
 
         class Response:
             status = connection.status
 
-            def getheader(self, name, default=None):  # noqa: ANN001, ANN202
+            def getheader(self, name, default=None):
                 return None
 
             def read(self) -> bytes:
@@ -228,12 +228,10 @@ class FakePostConnection:
         self.closed = True
 
 
-def patch_connection(monkeypatch) -> None:  # noqa: ANN001
+def patch_connection(monkeypatch) -> None:
     FakePostConnection.instances = []
     FakePostConnection.status = 200
-    monkeypatch.setattr(
-        humblebundle_http.http.client, "HTTPSConnection", FakePostConnection
-    )
+    monkeypatch.setattr(humblebundle_http.http.client, "HTTPSConnection", FakePostConnection)
 
 
 def test_post_text_sends_ordered_multipart_fields(monkeypatch) -> None:

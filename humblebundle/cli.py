@@ -146,9 +146,7 @@ def build_parser() -> argparse.ArgumentParser:
     items.add_argument("slug", help="bundle slug or URL")
     _add_output_options(items)
 
-    choices = subparsers.add_parser(
-        "choices", help="show this month's Humble Choice games"
-    )
+    choices = subparsers.add_parser("choices", help="show this month's Humble Choice games")
     choices.add_argument("--month", help="month label to record on the result")
     choices.add_argument("--year", type=int, help="year to record on the result")
     _add_output_options(choices)
@@ -258,9 +256,7 @@ def _collect(args: argparse.Namespace) -> Mapping[str, Product]:
             return replace(
                 store,
                 sections=(section,),
-                products=ProductCollection(
-                    {product.key: product for product in section.products}
-                ),
+                products=ProductCollection({product.key: product for product in section.products}),
             )
         return store
 
@@ -385,10 +381,7 @@ def _render_table(products: Mapping[str, Any], fields: list[str] | None) -> None
             row[column] = text
         rows.append(row)
 
-    widths = {
-        column: max([len(column), *(len(row[column]) for row in rows)])
-        for column in columns
-    }
+    widths = {column: max([len(column), *(len(row[column]) for row in rows)]) for column in columns}
 
     _write("  ".join(column.upper().ljust(widths[column]) for column in columns).rstrip())
     _write("  ".join("-" * widths[column] for column in columns))
@@ -399,14 +392,9 @@ def _render_table(products: Mapping[str, Any], fields: list[str] | None) -> None
     _write(f"\n{count} {'product' if count == 1 else 'products'}")
 
 
-def _project(
-    records: Mapping[str, Mapping[str, Any]], fields: list[str]
-) -> dict[str, Any]:
+def _project(records: Mapping[str, Mapping[str, Any]], fields: list[str]) -> dict[str, Any]:
     """Keep only ``fields`` in each keyed record."""
-    return {
-        key: {field: record.get(field) for field in fields}
-        for key, record in records.items()
-    }
+    return {key: {field: record.get(field) for field in fields} for key, record in records.items()}
 
 
 def _project_rows(records: list[Any], fields: list[str]) -> list[Any]:
@@ -437,16 +425,12 @@ def _render_json(
             payload[label] = _project(payload.get(label) or {}, fields)
             for section in payload.get("sections") or ():
                 if isinstance(section, Mapping):
-                    section["products"] = _project_rows(
-                        list(section.get("products") or ()), fields
-                    )
+                    section["products"] = _project_rows(list(section.get("products") or ()), fields)
     else:
         payload = {}
         for key, product in products.items():
             record = product.to_dict(include_raw=include_raw)
-            payload[key] = (
-                {field: record.get(field) for field in fields} if fields else record
-            )
+            payload[key] = {field: record.get(field) for field in fields} if fields else record
 
     _write(json.dumps(payload, indent=2, ensure_ascii=False, default=str))
 
@@ -478,9 +462,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "schema":
-        _write(
-            json.dumps(describe_models(), indent=args.indent, sort_keys=True, default=str)
-        )
+        _write(json.dumps(describe_models(), indent=args.indent, sort_keys=True, default=str))
         return 0
 
     configure_logging(logging.DEBUG if args.verbose else logging.WARNING)

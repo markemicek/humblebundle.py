@@ -58,6 +58,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Git must never page or open an editor here. Either one takes over the console
+# and the script looks frozen until you press `q` or close the window, which is
+# exactly what happens at `git diff --cached --stat` on a short terminal panel.
+$env:GIT_PAGER = 'cat'
+$env:PAGER = 'cat'
+$env:GIT_OPTIONAL_LOCKS = '0'
+
 function Write-Step {
     param([string]$Text)
     Write-Host "`n=== $Text" -ForegroundColor Cyan
@@ -120,9 +127,9 @@ try {
 
     # `git branch --show-current` also works on a branch with no commits yet,
     # where `git rev-parse --abbrev-ref HEAD` fails with "ambiguous argument".
-    $current = ((& git branch --show-current 2>$null) -join '').Trim()
+    $current = ((& git --no-pager branch --show-current 2>$null) -join '').Trim()
     if ($LASTEXITCODE -ne 0) {
-        $current = ((& git rev-parse --abbrev-ref HEAD 2>$null) -join '').Trim()
+        $current = ((& git --no-pager rev-parse --abbrev-ref HEAD 2>$null) -join '').Trim()
         Assert-LastExit 'git rev-parse'
     }
     if ([string]::IsNullOrWhiteSpace($current) -or $current -eq 'HEAD') {
@@ -133,7 +140,7 @@ try {
 
     # --- commit --------------------------------------------------------------
     Write-Step 'Changes'
-    $changes = @(& git status --porcelain)
+    $changes = @(& git --no-pager status --porcelain)
     Assert-LastExit 'git status'
 
     if ($changes.Count -eq 0) {
@@ -166,10 +173,18 @@ try {
         }
         $text = $text.Trim()
 
-        & git add -A
+        Write-Note "Message:   $text"
+        & git --no-pager add -A
         Assert-LastExit 'git add'
-        & git diff --cached --stat
-        & git commit -m $text
+
+        # Capture the stat and re-print it through PowerShell. Letting git write
+        # straight to the console lets it hand the output to `less`, which blocks
+        # the script on a short terminal instead of returning to the prompt.
+        $stat = @(& git --no-pager diff --cached --stat)
+        Assert-LastExit 'git diff --cached'
+        if ($stat.Count -gt 0) { $stat | ForEach-Object { Write-Host "      $_" } }
+
+        & git --no-pager commit -m $text
         Assert-LastExit 'git commit'
     }
 
@@ -193,10 +208,10 @@ try {
         if ($LASTEXITCODE -eq 0) { $hasUpstream = $true }
 
         if ($hasUpstream -and $target -eq $current) {
-            & git push
+            & git --no-pager push
         }
         else {
-            & git push -u origin $target
+            & git --no-pager push -u origin $target
         }
         Assert-LastExit 'git push'
         Write-Note "Pushed $current to origin/$target."
