@@ -25,3 +25,8 @@ repos:
         additional_dependencies: ["requests>=2.28"]
         args: [--config-file=pyproject.toml]
         pass_filenames: false
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.18.4
+    hooks:
+      - id: gitleaks

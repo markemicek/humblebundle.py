@@ -81,5 +81,9 @@ python build_release.py     # build sdist + wheel with normalized names
 pwsh ./publish.ps1          # twine check + upload (token typed into a prompt)
 ```
 
+Both scripts use the Python interpreter that launches them. Override it with the
+`BUILD_PY` environment variable (`publish.ps1` also accepts `-Python <path>` or
+`HB_PYTHON`) if the build needs a specific setuptools version.
+
 Bump `humblebundle/__init__.py::__version__` and add a `CHANGELOG.md` entry
 first. The version is read from that attribute by `pyproject.toml`.

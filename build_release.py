@@ -16,6 +16,10 @@ So: build with setuptools 65, then rename the artifacts (and the wheel's
 If a modern build backend is available, ``python -m build`` produces correctly
 normalized artifacts on its own and this script can be retired.
 
+The build subprocess uses the interpreter running this script. Set the
+``BUILD_PY`` environment variable to point at a different interpreter (for
+example one that has setuptools 65 installed).
+
 Usage:
     python build_release.py
 """
@@ -31,7 +35,10 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DIST = os.path.join(ROOT, "dist")
-BUILD_PY = r"sys.executable"
+# Interpreter used to run ``setup.py``. Defaults to the interpreter running
+# this script; override with the ``BUILD_PY`` environment variable when a
+# specific interpreter (e.g. one pinned to setuptools 65) is required.
+BUILD_PY = os.environ.get("BUILD_PY") or sys.executable
 
 RAW_NAME = "humblebundle.py"
 NORMALIZED = "humblebundle_py"

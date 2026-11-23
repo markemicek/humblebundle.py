@@ -83,10 +83,12 @@ python -m ruff format --check .
 python -m mypy
 ```
 
-Release helpers on this machine: `python build_release.py` then
-`pwsh ./publish.ps1` (builds sdist/wheel with setuptools 65 and uploads via
-twine). Version lives in `humblebundle/__init__.py::__version__` and is read by
-`pyproject.toml` (`dynamic = ["version"]`).
+Release helpers: `python build_release.py` then `pwsh ./publish.ps1` (builds
+sdist/wheel and uploads via twine). Both use the interpreter that runs them;
+set `BUILD_PY` (Python) or `HB_PYTHON` / `-Python <path>` (PowerShell) to point
+at a different interpreter, e.g. one pinned to setuptools 65. Version lives in
+`humblebundle/__init__.py::__version__` and is read by `pyproject.toml`
+(`dynamic = ["version"]`).
 
 ## Definition of done
 

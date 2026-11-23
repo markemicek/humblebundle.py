@@ -45,7 +45,7 @@ humblebundle = "humblebundle.cli:main"
 Homepage = "https://github.com/markemicek/humblebundle.py"
 Source = "https://github.com/markemicek/humblebundle.py"
 Issues = "https://github.com/markemicek/humblebundle.py/issues"
-Changelog = "https://github.com/markemicek/humblebundle.py/blob/main/CHANGELOG.md"
+Changelog = "https://github.com/markemicek/humblebundle.py/blob/master/CHANGELOG.md"
 
 [tool.setuptools]
 include-package-data = true

@@ -17,15 +17,25 @@
 [CmdletBinding()]
 param(
     [switch]$Test,
-    [switch]$Build
+    [switch]$Build,
+    [string]$Python
 )
 
 $ErrorActionPreference = 'Stop'
 
-# The Microsoft Store Python 3.10 interpreter has twine + wheel + setuptools.
-$python = 'python'
-if (-not (Test-Path $python)) {
-    throw "Python interpreter not found: $python"
+# Python interpreter used to build and upload. Resolution order:
+#   -Python <path>  ->  $env:HB_PYTHON  ->  `python` on PATH.
+# It needs setuptools, wheel and twine installed.
+$python = if ($Python) {
+    $Python
+} elseif ($env:HB_PYTHON) {
+    $env:HB_PYTHON
+} else {
+    (Get-Command python -ErrorAction SilentlyContinue).Source
+}
+
+if (-not $python -or -not (Test-Path -LiteralPath $python)) {
+    throw 'Python interpreter not found. Pass -Python <path> or set HB_PYTHON.'
 }
 
 $dist = Join-Path $PSScriptRoot 'dist'
