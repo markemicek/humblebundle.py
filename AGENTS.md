@@ -90,6 +90,13 @@ at a different interpreter, e.g. one pinned to setuptools 65. Version lives in
 `humblebundle/__init__.py::__version__` and is read by `pyproject.toml`
 (`dynamic = ["version"]`).
 
+One-shot release: **Ctrl+Shift+B** runs `./deploy.ps1` (`.vscode/tasks.json`).
+It asks for a commit message, commits everything, pushes to `origin`, then
+offers to build and upload to PyPI — enter the API token at the secure prompt,
+or answer `n` at the question to skip the upload. Flags: `-Test` (TestPyPI),
+`-SkipPush`, `-SkipPublish`, `-Message`, `-Python <path>`. Bump
+`__version__` first; PyPI rejects a version that already exists.
+
 ## Definition of done
 
 - New behaviour has a test that fails without the change.
