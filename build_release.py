@@ -24,6 +24,7 @@ Usage:
     python build_release.py
 """
 
+import io
 import os
 import re
 import shutil
@@ -44,14 +45,17 @@ RAW_NAME = "humblebundle.py"
 NORMALIZED = "humblebundle_py"
 
 
-def version():
+def version() -> str:
     init = os.path.join(ROOT, "humblebundle", "__init__.py")
     with open(init, encoding="utf-8") as handle:
         text = handle.read()
-    return re.search(r'__version__\s*=\s*"([^"]+)"', text).group(1)
+    match = re.search(r'__version__\s*=\s*"([^"]+)"', text)
+    if match is None:
+        raise SystemExit("could not find __version__ in humblebundle/__init__.py")
+    return match.group(1)
 
 
-def build(ver):
+def build(ver: str) -> tuple[str, str]:
     for path in ("dist", "build"):
         shutil.rmtree(os.path.join(ROOT, path), ignore_errors=True)
     for name in os.listdir(ROOT):
@@ -70,7 +74,7 @@ def build(ver):
     )
 
 
-def fix_wheel(path, ver):
+def fix_wheel(path: str, ver: str) -> str:
     """Rename the dist-info directory and its RECORD entries, then the file."""
     old_info = f"{RAW_NAME}-{ver}.dist-info"
     new_info = f"{NORMALIZED}-{ver}.dist-info"
@@ -91,7 +95,7 @@ def fix_wheel(path, ver):
     return target
 
 
-def fix_sdist(path, ver):
+def fix_sdist(path: str, ver: str) -> str:
     """Rename the root directory inside the tarball, then the file itself."""
     old_root = f"{RAW_NAME}-{ver}"
     new_root = f"{NORMALIZED}-{ver}"
@@ -102,11 +106,12 @@ def fix_sdist(path, ver):
     try:
         with tarfile.open(path, "r:gz") as source, tarfile.open(temp, "w:gz") as out:
             for member in source.getmembers():
-                data = source.extractfile(member).read() if member.isfile() else None
+                extracted = source.extractfile(member) if member.isfile() else None
+                data = extracted.read() if extracted is not None else None
                 member.name = member.name.replace(old_root, new_root, 1)
                 if member.linkname:
                     member.linkname = member.linkname.replace(old_root, new_root, 1)
-                out.addfile(member, __import__("io").BytesIO(data) if data is not None else None)
+                out.addfile(member, io.BytesIO(data) if data is not None else None)
         os.replace(temp, target)
     finally:
         if os.path.exists(temp):
@@ -116,7 +121,7 @@ def fix_sdist(path, ver):
     return target
 
 
-def main():
+def main() -> int:
     ver = version()
     wheel, sdist = build(ver)
     print("built:", os.path.basename(wheel), os.path.basename(sdist))

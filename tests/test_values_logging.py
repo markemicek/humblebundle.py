@@ -58,7 +58,9 @@ def test_parse_datetime_preserves_offsets() -> None:
     parsed = parse_datetime("2026-12-01T18:00:00+02:00")
 
     assert parsed is not None
-    assert parsed.utcoffset().total_seconds() == 7200
+    offset = parsed.utcoffset()
+    assert offset is not None
+    assert offset.total_seconds() == 7200
 
 
 def test_parse_datetime_preserves_aware_datetimes() -> None:

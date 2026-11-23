@@ -88,7 +88,10 @@ exclude_lines = [
 
 [tool.mypy]
 python_version = "3.10"
-files = ["humblebundle", "tests"]
+files = ["humblebundle", "tests", "build_release.py"]
+# `mypy .` would otherwise discover build/lib/humblebundle and report a
+# duplicate module (also at humblebundle/__init__.py).
+exclude = ["^build/", "^dist/"]
 warn_unused_configs = true
 warn_redundant_casts = true
 warn_unused_ignores = true
@@ -129,7 +132,20 @@ ignore = [
 "tests/*" = ["B011"]
 
 [[tool.mypy.overrides]]
-module = ["test_*", "conftest"]
+# mypy 2.x rejects wildcards in the first component (`test_*`) as
+# "not fully-qualified", so the test modules are listed explicitly. tests/ has
+# no __init__.py, hence the top-level names.
+module = [
+  "conftest",
+  "test_cli",
+  "test_client",
+  "test_get",
+  "test_http",
+  "test_models",
+  "test_rsc",
+  "test_store",
+  "test_values_logging",
+]
 disallow_untyped_defs = false
 disallow_incomplete_defs = false
 check_untyped_defs = true

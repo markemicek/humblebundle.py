@@ -201,8 +201,12 @@ class HttpClient:
                         url, files or (), headers or {}
                     )
                 else:
-                    extra = {"headers": dict(headers)} if headers else {}
-                    response = self._session.get(url, timeout=self.timeout, **extra)
+                    if headers:
+                        response = self._session.get(
+                            url, timeout=self.timeout, headers=dict(headers)
+                        )
+                    else:
+                        response = self._session.get(url, timeout=self.timeout)
                     status, retry_after, text = (
                         response.status_code,
                         response.headers.get("Retry-After"),

@@ -424,7 +424,7 @@ def _render_json(
         if fields:
             payload[label] = _project(payload.get(label) or {}, fields)
             for section in payload.get("sections") or ():
-                if isinstance(section, Mapping):
+                if isinstance(section, dict):
                     section["products"] = _project_rows(list(section.get("products") or ()), fields)
     else:
         payload = {}

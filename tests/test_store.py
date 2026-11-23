@@ -8,6 +8,8 @@ touches the network.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
+from typing import cast
 
 import pytest
 
@@ -461,7 +463,7 @@ class SearchSource(FakeSource):
         headers: dict[str, str] | None = None,
     ) -> str:
         self.calls.append(path_or_url)
-        self.posts.append((path_or_url, dict(data), dict(headers or {})))  # type: ignore[arg-type]
+        self.posts.append((path_or_url, dict(cast(Mapping[str, str], data)), dict(headers or {})))
         return SEARCH_FLIGHT
 
 

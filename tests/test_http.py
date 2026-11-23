@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 import pytest
 import requests
 
@@ -21,7 +23,7 @@ class FakeSession:
     def __init__(self, *responses: object) -> None:
         self.headers: dict[str, str] = {}
         self.responses = list(responses)
-        self.calls: list[tuple[str, float]] = []
+        self.calls: list[tuple[str, float | None]] = []
         self.closed = False
 
     def get(self, url: str, timeout: float | None = None) -> FakeResponse:
@@ -36,10 +38,10 @@ class FakeSession:
         self.closed = True
 
 
-def build_client(session: FakeSession, **options) -> tuple[HttpClient, list[float]]:
+def build_client(session: FakeSession, **options: Any) -> tuple[HttpClient, list[float]]:
     sleeps: list[float] = []
     options.setdefault("backoff", 0.5)
-    client = HttpClient(session=session, sleep=sleeps.append, **options)
+    client = HttpClient(session=cast(requests.Session, session), sleep=sleeps.append, **options)
     return client, sleeps
 
 
@@ -61,11 +63,11 @@ def test_get_text_returns_body_and_passes_timeout() -> None:
 
 def test_user_agent_can_be_overridden() -> None:
     session = FakeSession()
-    HttpClient(session=session)
+    HttpClient(session=cast(requests.Session, session))
     assert session.headers["User-Agent"] == DEFAULT_USER_AGENT
 
     session = FakeSession()
-    HttpClient(session=session, user_agent="custom-agent")
+    HttpClient(session=cast(requests.Session, session), user_agent="custom-agent")
     assert session.headers["User-Agent"] == "custom-agent"
 
 
@@ -156,8 +158,8 @@ def test_invalid_constructor_arguments() -> None:
 def test_context_manager_closes_session() -> None:
     session = FakeSession()
 
-    with HttpClient(session=session) as client:
-        assert client.session is session
+    with HttpClient(session=cast(requests.Session, session)) as client:
+        assert client.session is cast(requests.Session, session)
 
     assert session.closed is True
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
 
 import humblebundle
@@ -47,7 +49,7 @@ def test_default_client_is_cached_per_thread() -> None:
 
 def test_set_default_client_is_used_by_helpers() -> None:
     fake = FakeClient(ProductCollection({"b": Bundle(key="b", title="B")}))
-    get.set_default_client(fake)
+    get.set_default_client(cast(HumbleBundleClient, fake))
 
     assert list(get.bundles("games")) == ["b"]
     assert get.bundle("b").key == "b"
@@ -57,12 +59,13 @@ def test_set_default_client_is_used_by_helpers() -> None:
 
 def test_reset_default_client_closes_client() -> None:
     fake = FakeClient(ProductCollection())
-    get.set_default_client(fake)
+    client = cast(HumbleBundleClient, fake)
+    get.set_default_client(client)
 
     get.reset_default_client()
 
     assert fake.closed is True
-    assert get.default_client() is not fake
+    assert get.default_client() is not client
 
 
 def test_module_exports() -> None:
