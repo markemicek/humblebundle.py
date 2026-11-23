@@ -37,7 +37,7 @@ dev = [
   # Pinned: an unpinned ruff/mypy silently changes the rules CI enforces
   # (ruff 0.17 enables new UP/B/SIM/RUF checks and a new formatter), which
   # turns unrelated PRs red. Keep these in sync with .pre-commit-config.yaml.
-  "mypy==1.11.2",
+  "mypy==2.4.1",
   "ruff==0.17.6",
 ]
 
