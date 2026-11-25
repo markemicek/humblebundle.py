@@ -80,7 +80,7 @@ DEFAULT_TIMEOUT = 30.0
 ORY_SESSION_COOKIE = "ory_kratos_session"
 
 #: Prefixes that mark a cookie as the account session. Ory Network names the
-#: cookie after the project slug (``ory_session_stoiccohens510ht9xek`` here),
+#: cookie after the project slug (``ory_session_<project-slug>``),
 #: self-hosted Ory uses ``ory_kratos_session``.
 _SESSION_COOKIE_PREFIXES = ("ory_session", "ory_kratos_session")
 
@@ -442,7 +442,7 @@ def is_session_cookie(name: str) -> bool:
     """Whether ``name`` is the account session cookie, whatever it is called.
 
     Ory Network names this cookie after the project slug
-    (``ory_session_stoiccohens510ht9xek`` here) and self-hosted Ory uses
+    (``ory_session_<project-slug>``) and self-hosted Ory uses
     ``ory_kratos_session``, so hard-coding one name is wrong on the other.
 
     Args:

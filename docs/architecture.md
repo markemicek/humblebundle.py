@@ -156,64 +156,84 @@ classDiagram
     HumbleBundleClient o-- SessionManager
 ```
 
-`_ory.py` holds the raw requests (`GET /self-service/login/api`,
-`POST <ui.action>`, `GET /sessions/whoami`, `POST /self-service/logout/api`, and
-the URL builder for `GET /self-service/login/browser`) and nothing else,
-exactly as `_http.py` holds the page transport and nothing else. The
-authenticators are policy on top of it; the manager is timing on top of them.
+`_ory.py` holds the raw requests (`GET /self-service/login/browser`,
+`POST <ui.action>`, `GET /sessions/whoami`, `POST /self-service/logout/api`)
+and nothing else, exactly as `_http.py` holds the page transport and nothing
+else. The authenticators are policy on top of it; the manager is timing on top
+of them.
 
-The headless `api` flow is the only one a script can drive, because the
-`browser` flow requires a CSRF token and a real form. It needs no CSRF token, so
-sign-in is: start flow → post `identifier_first` → post `password` → post `totp`
-when the account has a second factor. A completed step returns `session` and
-`session_token`; the cookies are the session. Ory asks for the identifier before
-the password and answers differently for a known and an unknown account, so the
-library collapses every rejection into one generic
-`InvalidCredentialsError`.
+Sign-in runs against the **browser** flow, not the `api` flow. The two differ in
+how they end: `api` returns a session token and sets no cookie, while `browser`
+ends by setting the session cookie that the site's own pages read. Since the
+client talks to those pages, only the second is useful to it.
 
-There is no third-party OAuth client on that deployment — the discovery document
-advertises `device_code` and PKCE `S256`, but every unregistered `client_id`
-answers `invalid_client`, and borrowing Humble's first-party id would be
-impersonation. That is why `AuthMethod.DEVICE` exists as a placeholder for a
+The flow also has two stages rather than one. The deployment requires a strong
+session: the password alone leaves a session the account pages refuse, so
+sign-in continues into a second-factor challenge, and the library asks for a
+code only when the site actually requests one. Concretely:
+
+1. **Start the flow.** `GET /self-service/login/browser` answers with a flow id
+   and the action URL to post to.
+2. **Read the CSRF token.** The browser flow validates a CSRF token that has to
+   be scraped from the rendered page. The flow JSON leaves the node empty, and
+   the `csrf_token_<hash>` cookie holds a *different* string, so echoing the
+   cookie is rejected.
+3. **Post the identifier,** then **post the password,** each carrying that
+   token. If the flow has no password node, the account has no password
+   (`ProviderSignInRequiredError`) or needs a factor first
+   (`SecondFactorRequiredError`).
+4. **Complete the second factor** when the flow asks for one. A one-time code
+   goes through the same `totp=callable`, whichever field the account uses
+   (`totp_code`, `lookup_secret` or `code`). When the site instead answers with
+   a step-up requirement, `_step_up()` starts a new flow at the stronger
+   assurance level, which is also what makes the site send the code.
+5. **Finish** by collecting the cookies from the session into an `AuthSession`.
+
+One detail shapes the code more than the steps do: **the status code alone
+cannot decide the outcome.** Kratos answers HTTP `400` both for a rejected
+credential and for a step that merely advanced the flow, so `_step()` treats a
+reply as a failure only when the site explained why, or when the reply leaves
+nothing to continue with. Ory also asks for the identifier before the password
+and answers differently for a known and an unknown account, so every rejection
+is collapsed into one generic `InvalidCredentialsError`.
+
+The deployment publishes no third-party OAuth client: unregistered `client_id`
+values are refused, and borrowing Humble's first-party id would be
+impersonation. `AuthMethod.DEVICE` therefore exists only as a placeholder for a
 flow the site may add later.
 
-Third-party sign-in happens on `auth.humblebundle.com` in a real browser and is
-**not** implemented by this package: the session cookie is `HttpOnly` and Ory
-binds the OIDC round-trip to continuity cookies (`csrf_token_<hash>`,
-`__Host-ory_kratos_browser_<hash>`) that it sets only on its `browser` flow, so a
-provider URL obtained from a scripted `api` flow fails at the callback with
-`no resumable session found`. Principled answer: sign in with a browser, copy the
-session cookie, and hand it to `CookieAuthenticator` (the CLI's
-`--cookie-stdin`). A password or cookie session is the whole supported surface,
-and the package therefore depends on `requests` alone.
+Third-party sign-in is **not** implemented. Ory binds its OIDC round-trip to
+continuity cookies that it sets only on its browser flow, so a provider sign-in
+cannot be reproduced by a script. The supported approach is to sign in with a
+browser, copy the session cookie, and hand it to `CookieAuthenticator` (the
+CLI's `--cookie-stdin`). A password or cookie session is the whole supported
+surface, which is why the package depends on `requests` alone.
 
 ## Why keep-alive does not just refresh the cookie
 
-Ory exposes a session extension endpoint, `PATCH /self-service/session`, and
-`_refresh.py` uses it: it reads the `csrf_token` out of the rendered sign-in page
-(the `csrf_token_<hash>` cookie holds a *different* string, so echoing the cookie
-is rejected with a CSRF 403) and posts it back. On this deployment the route does
-not exist at all -- every extension attempt answers `404 page not found`, and the
-neighbouring candidates (`/sessions`, `/sessions/extend`) answer `405` or `401`.
-Verified with an unauthenticated probe, so `SessionManager.extend()` memoises the
-refusal and never asks twice; the module stays because a deployment that does
-expose the route would then extend sessions with no browser involved.
+Ory defines a session extension route, `PATCH /self-service/session`, and
+`_refresh.py` tries it: it reads the `csrf_token` out of the rendered sign-in
+page (the `csrf_token_<hash>` cookie holds a *different* string, so echoing the
+cookie is rejected with a CSRF 403) and posts it back. When the deployment does
+not serve that route, the refusal is memoised so it is attempted once per
+process. The module remains because a deployment that does expose the route can
+then extend sessions with no browser involved.
 
-The mechanism that actually keeps a session alive here is re-authenticating:
+The mechanism that keeps a session alive in practice is re-authenticating:
 `SessionManager(keep_alive=True)` signs in again just before expiry, so a process
 that runs for days never loses the session mid-request. There is no browser in
 the loop.
 
-Second factors are handled in one place: `_ory.CODE_SECOND_FACTORS` maps each
-code-based group (`totp`, `lookup_secret`, `code`) to the field Kratos expects,
-so a single `totp=callable` covers all three. `webauthn` is deliberately absent —
-it needs the registered authenticator.
+`_ory.CODE_SECOND_FACTORS` is the only place that knows which field each
+code-based factor expects. `webauthn` is absent on purpose: a security key needs
+the registered authenticator, so it maps to `SecondFactorRequiredError` with the
+cookie advice rather than pretending to be scriptable.
 
 Cookie naming is deployment-specific and *load-bearing*. Ory Network derives the
-name from the project slug (`ory_session_stoiccohens510ht9xek` here) while
-self-hosted Ory uses `ory_kratos_session`, and a valid token presented under the
-wrong name answers `401` rather than being ignored — so `_cookie.py` cannot pick
-a name and hope. `_ory.is_session_cookie()` recognises either spelling,
+name from the project slug (`ory_session_<slug>`) while self-hosted Ory uses
+`ory_kratos_session`, and a valid token presented under the wrong name answers
+`401` rather than being ignored — so `_cookie.py` cannot pick a name and hope.
+`_ory.is_session_cookie()` recognises either spelling,
 `_ory.SESSION_COOKIE_NAMES` lists the candidates a bare token is probed
 against, and `whoami(token=...)` uses Ory's `X-Session-Token` header as the
 fallback probe: it is name-agnostic, so a token that only works there means the
@@ -301,7 +321,7 @@ remember to protect.
 
 ## Why orders are located by UUID
 
-`/home/purchases/<orderNumber>` renders an empty page on this deployment while
+`/home/purchases/<orderNumber>` renders an empty page while
 `/home/purchases/<uuid>` carries the full view, and the listing rows already
 include `lineItems`. So `order()` prefers the listing, falls back to the UUID
 page only when the rows are truncated, and accepts either identifier. The
@@ -337,8 +357,8 @@ in that case rather than a breakdown that does not add up.
 | No order on the account has that number or id | `OrderNotFoundError` |
 | The wishlist is requested | `WishlistUnavailableError` (feature off site-wide) |
 
-Errors are never swallowed. The pre-1.0 `logger.Logger` decorator that caught
-every exception and returned `None` has been removed.
+Errors are never swallowed: a failure raises, and a page that cannot be parsed
+raises `PageDataError` rather than returning `None`.
 
 ## Testing strategy
 

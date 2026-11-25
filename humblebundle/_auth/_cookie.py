@@ -12,7 +12,7 @@ confusing page-parse errors later.
 Cookie names
 ------------
 Ory names this cookie after the deployment: ``ory_session_<project-slug>`` on
-Ory Network (``ory_session_stoiccohens510ht9xek`` for Humble Bundle) and
+Ory Network (``ory_session_<project-slug>`` here) and
 ``ory_kratos_session`` when self-hosted. The *name* is load-bearing -- a valid
 token under the wrong name is refused with ``401`` -- so a pasted ``name=value``
 is honoured verbatim, and a bare token is tried against

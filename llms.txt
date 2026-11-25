@@ -224,11 +224,11 @@ base_url=AUTH_BASE_URL, session=None)` (plus
 `CookieAuthenticator.from_header(header)`).
 
 **The session cookie's name is load-bearing.** Ory Network names it
-`ory_session_<project-slug>` (`ory_session_stoiccohens510ht9xek` for Humble
-Bundle); self-hosted Ory uses `ory_kratos_session`. A valid token presented under
-the wrong name answers `401`, so a pasted `name=value` is used verbatim, a bare
-token is tried against `_ory.SESSION_COOKIE_NAMES`, and `cookie_name=` pins one.
-Pasting the whole `name=value` line from DevTools is the reliable form.
+`ory_session_<project-slug>`; self-hosted Ory uses `ory_kratos_session`. A valid
+token presented under the wrong name answers `401`, so a pasted `name=value` is
+used verbatim, a bare token is tried against `_ory.SESSION_COOKIE_NAMES`, and
+`cookie_name=` pins one. Pasting the whole `name=value` line from DevTools is the
+reliable form.
 
 `totp` is a callable returning the current code from whichever second factor the
 account uses: TOTP (`totp_code`), a backup code (`lookup_secret`), or an
@@ -237,12 +237,10 @@ e-mailed/SMS code (`code`). WebAuthn (a security key) cannot be scripted.
 ## Third-party sign-in is not implemented
 
 `humblebundle.com` offers a third-party (Google) button on its login page, and it
-is deliberately **not** supported by this package: Ory binds the OIDC round-trip
-to continuity cookies (`csrf_token_<hash>`, `__Host-ory_kratos_browser_<hash>`)
-that it sets only on its `browser` flow, so a provider URL taken from an `api`
-flow dies at the callback with `no resumable session found`. There is no
-`SocialAuthenticator`, no `IdentityProvider`, no `SocialLogin`, and no
-Playwright/browser dependency.
+is **not** supported by this package: Ory binds its OIDC round-trip to continuity
+cookies that it sets only on its `browser` flow, so a provider sign-in cannot be
+reproduced by a script. The package has no browser dependency and no provider
+flow.
 
 The supported path for such an account: sign in through the website in your own
 browser and hand the session cookie to `CookieAuthenticator` (library) or
@@ -260,9 +258,8 @@ humblebundle auth logout --cookie-stdin
 
 `--keep-alive` re-establishes the session in the background just before it
 expires, for as long as the command runs — `SessionManager(..., keep_alive=True)`
-is the library equivalent. Ory's `PATCH /self-service/session` extension route is
-absent on this deployment (`404`), so `_refresh.py` tries it once and then
-remembers the refusal; a renewal is a fresh sign-in.
+is the library equivalent. When Ory's `PATCH /self-service/session` extension
+route is unavailable, the refusal is remembered and a renewal is a fresh sign-in.
 
 A service serving other people's accounts should use `KratosAuthenticator`
 (password + any coded second factor) or wrap a cookie the end user supplies in

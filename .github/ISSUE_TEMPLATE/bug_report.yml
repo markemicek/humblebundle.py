@@ -1,0 +1,49 @@
+name: Bug report
+description: Something is broken, or a page no longer parses
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not include account e-mail addresses, cookies, session tokens
+        or product keys. Replace them with `***`.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `humblebundle --version`, plus your Python version.
+      placeholder: "2.1.1 on Python 3.13"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you expected, and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Smallest reproduction
+      description: The smallest code or command that shows the problem.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: traceback
+    attributes:
+      label: Traceback or output
+      description: Paste it as text. Remove cookies, tokens and keys first.
+      render: shell
+    validations:
+      required: false
+  - type: dropdown
+    id: session
+    attributes:
+      label: Does it need a signed-in session?
+      options:
+        - "no - public page data"
+        - "yes - account data"
+    validations:
+      required: true

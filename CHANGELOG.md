@@ -6,9 +6,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.1.1] — 2026-11-25
+
 ### Changed
 
-- **The CLI grammar is now `NOUN VERB [ARGS]`.** This is the POSIX/GNU shape
+- **The CLI grammar is `NOUN VERB [ARGS]`.** This is the POSIX/GNU shape
   `gh`, `kubectl` and `docker` use: `list` always lists, `show` always opens the
   record it was given, the record is always positional, and each verb owns its
   own options so argparse — not hand-written validation — rejects misuse before
@@ -25,22 +27,16 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   session | schema
   ```
 
-  Everything that was a flag meaning "open one thing" is now a verb, so
-  `store --item hades` became `store show hades`, `bundles --items SLUG` became
-  `bundles items SLUG`, and `library --item ITEM --download --out DIR` became
-  `library download ITEM --to DIR`.
+  A flag that means "open one thing" is a verb, so a record is opened with
+  `store show hades`, a bundle's contents with `bundles items SLUG`, and files
+  are saved with `library download ITEM --to DIR`. A spelling that is not in
+  `--help` does not exist.
 
-- **Every pre-3.0 spelling was removed**, with no deprecated aliases: `bundle`,
-  `items`, `store-product`, `store-search`, `library-item`, `download`, `order`,
-  `--item`, `--items`, `--purchased`, `--bundles`, `--out`, `--query` on
-  `store`, and `choices --month`/`--year`. The package is unpublished, so a
-  clean break was cheaper than a compatibility layer nobody would test.
-
-- `library --purchased` / `--bundles` became `library list --kind purchase` /
-  `--kind bundle`, with `--kind all` (the default) keeping every entry.
-- **`library download` is now the library downloader.** The CLI no longer streams
-  bytes itself; it builds a `Downloader` and renders its `DownloadReport`, so the
-  file-name safety checks, checksums and retries live in one place.
+- `library list --kind all|purchase|bundle` filters by entry kind, with
+  `--kind all` (the default) keeping every entry.
+- **`library download` uses the library downloader.** The CLI builds a
+  `Downloader` and renders its `DownloadReport`, so the file-name safety checks,
+  checksums and retries live in one place.
 
 ### Added
 
@@ -96,13 +92,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   as `19.99 USD` instead of a JSON object, so `--fields price` is a usable
   column.
 
-### Removed
-
-- The post-parse validation layer (`_given()`/`_named()`, the
-  `_STORE_SEARCH_ONLY` set and the "add --item NAME" errors). Per-verb
-  sub-parsers made all of it redundant: a flag that does not belong to a verb is
-  now a plain usage error.
-
 ### Fixed
 
 - **`bundles list` works on Python 3.10 again.** A `choices`-constrained
@@ -157,8 +146,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `humblebundle._auth._refresh.extend_session()` — best-effort session extension
   over `PATCH /self-service/session`, reading the CSRF token off the rendered
   sign-in page (Ory's `csrf_token_<hash>` cookie holds a different string, so
-  echoing the cookie is rejected). The route is absent on this deployment
-  (`404`), so a refusal is memoised and tried once per process.
+  echoing the cookie is rejected). When the deployment does not serve that
+  route, the refusal is memoised and tried once per process.
 - Authentication layer (`humblebundle._auth`), wrapping Humble Bundle's Ory
   (Kratos) deployment at `auth.humblebundle.com`:
   - `Authenticator` protocol — the seam between *how* to sign in and *when*.
@@ -192,9 +181,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     `SessionExpiredError` and `AccountLockedError`, all under
     `AuthenticationError`.
   - `CookieAuthenticator` reads the session cookie regardless of its name. Ory
-    Network names it `ory_session_<project-slug>`
-    (`ory_session_stoiccohens510ht9xek` here), not `ory_kratos_session`, and the
-    name is load-bearing — a valid token under the wrong name is refused. A
+    Network names it `ory_session_<project-slug>`, not `ory_kratos_session`, and
+    the name is load-bearing — a valid token under the wrong name is refused. A
     pasted `name=value` is used verbatim; a bare token is tried against
     `_ory.SESSION_COOKIE_NAMES` until one is accepted, with `cookie_name=` to
     pin a name and `whoami`'s `X-Session-Token` used to tell "expired" apart
@@ -208,7 +196,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Docs: [docs/api.md](docs/api.md#authentication) has the full auth surface;
   [docs/quickstart.md](docs/quickstart.md#authentication) a walkthrough;
   [docs/auth-and-library-scope.md](docs/auth-and-library-scope.md) the design
-  notes and the reconnaissance behind them.
+  notes.
 - **The client now reads the whole account** once it has a session:
   `wallet()`, `account()`, `library()`, `library_item()`, `download_manifest()`,
   `orders()` and `order()`, mirrored on `AsyncHumbleBundleClient` and as
@@ -268,14 +256,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and the prompt survives; ctrl-c cancels the running command, and only ctrl-c
   at the prompt (or `quit`/`logout`) leaves. A failed re-authentication leaves
   the previous session intact instead of discarding it.
-- **Password sign-in now runs against the browser flow and completes the
-  deployment's second factor.** Humble Bundle requires AAL2: the password
-  produces an AAL1 session that every account page rejects, and only the
-  ``browser`` flow ends by setting the session cookie the site reads (the
-  ``api`` flow returns a token and no cookie at all). The flow now continues
-  into the e-mailed-code challenge automatically, and the code is asked for
-  only when the site actually requests one. Sign-in is still fully headless —
-  no Playwright, no browser window.
+- **Password sign-in completes the site's second factor.** Account pages require
+  a strong session and the password alone leaves one they refuse, so the flow
+  continues into the one-time-code challenge and asks for a code only when the
+  site requests one. Sign-in stays headless: no browser window and no automation
+  dependency.
 - `HumbleBundleClient.bundles()`, `bundle()`, `choices()`, `store()`,
   `store_product()` and `store_search()` now route page fetches through one
   authenticated helper, so configuring `auth=` is enough to make any of them
@@ -289,31 +274,24 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   identifier step, with no message), and the status code alone was treated as a
   rejection. A step is now only a failure when the site explains why, or when
   the reply leaves nothing to continue with.
-- A required second-factor step-up (`422 browser_location_change_required`) is
-  no longer reported as bad credentials, and a rejected one-time code now says
-  the code was rejected instead of asking for one again.
+- A required second-factor step-up is no longer reported as bad credentials, and
+  a rejected one-time code now says the code was rejected instead of asking for
+  one again.
 - The session is validated with `X-Session-Token` as well as the cookie jar, so
   `auth login` reports the real e-mail address and identity instead of
   `unknown`.
 
 ### Removed
 
-- **Breaking:** third-party (Google) sign-in, entirely. `SocialAuthenticator`,
-  `IdentityProvider`, `SocialLogin`, `BrowserCapture`, `BrowserSession`, the
-  `humblebundle[browser]` extra, the `auth providers` command and the
-  `--provider`, `--manual`, `--browser-channel`, `--browser-timeout` and
-  `--open-browser` flags are gone. Ory binds the OIDC round-trip to continuity
-  cookies it sets only on its `browser` flow, so a provider sign-in cannot be
+- Third-party (Google) sign-in is not supported. Ory binds the OIDC round-trip
+  to cookies it sets only on its `browser` flow, so a provider sign-in cannot be
   driven from a script, and the package keeps `requests` as its only dependency.
   Sign in through the website and use `CookieAuthenticator` / `--cookie-stdin`,
   or use `KratosAuthenticator`. `AuthMethod.OIDC` and `AuthSession.provider`
-  remain as metadata for a cookie that came from such a sign-in.
-- **Breaking:** `HumbleBundleClient.login(username, password, *, authy_token=...,
-  recaptcha_challenge=..., recaptcha_response=...)` and
-  `AsyncHumbleBundleClient.login(...)`. The endpoints they used were retired
-  when Humble Bundle moved sign-in to Ory — the old paths now 404. Use
-  `HumbleBundleClient.authenticated(...)`, `KratosAuthenticator` or
-  `CookieAuthenticator` instead.
+  are metadata for a cookie that came from such a sign-in.
+- Sign-in is `HumbleBundleClient.authenticated(...)`, `KratosAuthenticator` or
+  `CookieAuthenticator`. Humble Bundle moved sign-in to Ory, whose endpoints the
+  client speaks directly.
 
 ## [1.0.0] — 2026-11-19
 

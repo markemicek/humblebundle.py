@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security report
+    url: https://github.com/markemicek/humblebundle.py/security/advisories/new
+    about: Report a credential leak or other security problem privately.
+  - name: Usage questions
+    url: https://github.com/markemicek/humblebundle.py/blob/master/docs/quickstart.md
+    about: The quick start covers every public call.

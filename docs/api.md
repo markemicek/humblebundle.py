@@ -527,8 +527,8 @@ Humble Bundle signs in through an Ory (Kratos) deployment at
 `auth.humblebundle.com`. The library wraps that in three seams:
 
 * **`Authenticator`** — knows *how* to sign in and returns an
-  [`AuthSession`](#authsession). Two ship: `KratosAuthenticator` (password,
-  optional one-time code) and `CookieAuthenticator` (a session cookie exported
+  [`AuthSession`](#authsession-and-authstatus). Two ship: `KratosAuthenticator`
+  (password, optional one-time code) and `CookieAuthenticator` (a session cookie exported
   from a signed-in browser).
 * **`SessionStore`** — knows *where* a session lives. `MemorySessionStore` is
   process-local; persistence is the caller's job (e.g. Redis/Postgres/KMS for a
@@ -643,20 +643,20 @@ be reached.
 CookieAuthenticator(
     cookie, *, cookie_name=None, timeout=30.0, base_url=AUTH_BASE_URL, session=None
 )
-CookieAuthenticator.from_header("ory_session_stoiccohens510ht9xek=...; csrf_token_x=y")
+CookieAuthenticator.from_header("ory_session_<project-slug>=...; csrf_token_x=y")
 ```
 
 Validates the cookie with `/sessions/whoami` before trusting it, so a stale
 export fails immediately with a clear `AuthenticationError`. This is the
 zero-password path — setting it up requires the user to copy the cookie once;
-see [the CLI](cli.md#authenticating) for how.
+see [the CLI](cli.md#auth) for how.
 
 The **cookie name matters**: Ory Network names it `ory_session_<project-slug>`
-(`ory_session_stoiccohens510ht9xek` here) and self-hosted Ory uses
-`ory_kratos_session`, and a valid token presented under the wrong name is
-refused with `401`. A pasted `name=value` is therefore used verbatim; a bare
-token is tried against `_ory.SESSION_COOKIE_NAMES` until one is accepted, and
-`cookie_name=` pins a name when a deployment introduces a new one.
+and self-hosted Ory uses `ory_kratos_session`, and a valid token presented
+under the wrong name is refused with `401`. A pasted `name=value` is therefore
+used verbatim; a bare token is tried against `_ory.SESSION_COOKIE_NAMES` until
+one is accepted, and `cookie_name=` pins a name when a deployment introduces a
+new one.
 
 `authenticate(method=AuthMethod.COOKIE, provider=None)` accepts overrides: pass
 `method=AuthMethod.OIDC` and `provider="Google"` when the cookie came from a

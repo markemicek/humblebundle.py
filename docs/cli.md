@@ -463,7 +463,7 @@ keeping the session alive until ctrl-c
 email     : me@example.com
 identity  : 8f14e45f-ceea-467a-9c1c-1b0a1a1f0a11
 expires   : 2026-11-25T18:04:11Z
-assurance : aal1
+assurance : aal2
 method    : password
 cookies   : ory_session_...
 staying signed in; press ctrl-c to stop
@@ -480,10 +480,9 @@ session lives in memory for the life of the process and nothing is written to
 disk, so the next run of the command signs in again. To run several commands
 against one sign-in, use [`session`](#session).
 
-Note that Ory's session-extension endpoint (`PATCH /self-service/session`) is not
-exposed on this deployment (it answers `404`), so a background extension attempt
-is made once and then remembered as unsupported; a lapsed session is renewed by
-signing in again.
+When Ory's session-extension endpoint (`PATCH /self-service/session`) is
+unavailable, a background extension attempt is made once and then remembered as
+unsupported; a lapsed session is renewed by signing in again.
 
 Every auth command accepts `-o json`. `login --export` additionally prints a
 `Cookie:` header (a **secret** — keep it out of logs and shell history). A failed
@@ -496,8 +495,7 @@ and copy the cookie whose name starts with `ory_session_`. Ory names it after it
 project slug, so the name is **not** `ory_kratos_session`:
 
 ```console
-$ # the real name on this deployment
-ory_session_stoiccohens510ht9xek
+$ # Ory Network: ory_session_<project-slug>
 ```
 
 Paste the whole `name=value` line when you can — the name is part of what the
@@ -524,9 +522,9 @@ identity  : 8f14e45f-ceea-467a-9c1c-1b0a1a1f0a11
 expires   : 2026-11-25T18:04:11Z
 assurance : aal2
 method    : password
-cookies   : ory_session_stoiccohens510ht9xek
+cookies   : ory_session_<project-slug>
 every command works here except 'session' itself, and none needs sign-in flags
-  a noun, then a verb: bundle, choice, store and order data
+  a noun, then a verb: bundles, choices, store, library, orders, auth
   bundles list [games|books|...]                 (lists SLUG and KEY)
   bundles items survival-fittest [NAME]         (what is inside it)
   bundles show survival-fittest                 (one bundle's record)

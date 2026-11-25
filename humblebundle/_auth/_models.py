@@ -121,7 +121,7 @@ class Cookie:
     """One cookie belonging to an authenticated session.
 
     Attributes:
-        name: Cookie name, such as ``"ory_session_stoiccohens510ht9xek"``.
+        name: Cookie name, such as ``"ory_session_<project-slug>"``.
         value: Cookie value, wrapped in :class:`Secret`.
         domain: Cookie domain. Defaults to Humble Bundle's parent domain so the
             cookie is sent to both ``www`` and ``auth``.

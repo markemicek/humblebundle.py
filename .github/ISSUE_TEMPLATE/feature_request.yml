@@ -1,0 +1,33 @@
+name: Feature request
+description: Suggest a capability the client or CLI does not have
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This package reads data and downloads what you already own. It never
+        buys, redeems or claims anything, and it does not automate sign-in
+        through a third-party provider.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do
+      description: Describe the task, not the implementation.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: |
+        For the CLI, this is normally a new verb on an existing noun or a new
+        noun, with the record as a positional argument.
+    validations:
+      required: false
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do today
+      description: A workaround, another tool, or the raw `.raw` payload.
+    validations:
+      required: false

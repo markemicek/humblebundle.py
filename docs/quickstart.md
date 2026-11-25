@@ -198,7 +198,7 @@ whichever suits the trust level of the process.
 **Cookie (recommended).** Sign in to humblebundle.com in your browser, copy the
 session cookie (DevTools → Application → Cookies), and hand it over. No password
 ever enters your application. The cookie is named `ory_session_<project-slug>` —
-olook for the name in DevTools, and paste the whole `name=value` line when you can.
+look for that prefix in DevTools, and paste the whole `name=value` line when you can.
 
 ```python
 from humblebundle import CookieAuthenticator, HumbleBundleClient, SessionManager

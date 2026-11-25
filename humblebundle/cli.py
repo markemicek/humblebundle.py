@@ -1944,7 +1944,7 @@ _SESSION_ALIASES = {
 def _session_banner() -> None:
     """Explain the interactive session once, at the top."""
     _write("every command works here except 'session' itself, and none needs sign-in flags")
-    _write("  a noun, then a verb: bundle, choice, store and order data")
+    _write("  a noun, then a verb: bundles, choices, store, library, orders, auth")
     _write("  bundles list [games|books|...]                 (lists SLUG and KEY)")
     _write("  bundles items survival-fittest [NAME]         (what is inside it)")
     _write("  bundles show survival-fittest                 (one bundle's record)")
