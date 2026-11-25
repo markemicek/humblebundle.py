@@ -217,7 +217,7 @@ from .models import (
     describe_models,
 )
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 __all__ = [
     "AUTH_BASE_URL",
