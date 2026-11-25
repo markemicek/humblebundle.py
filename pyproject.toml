@@ -130,6 +130,9 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["B011"]
+# humblebundle/_auth is a subpackage, so its imports of the parent package are
+# one level up. The relative form matches the rest of the package.
+"humblebundle/_auth/*" = ["TID252"]
 
 [[tool.mypy.overrides]]
 # mypy 2.x rejects wildcards in the first component (`test_*`) as
@@ -137,7 +140,11 @@ ignore = [
 # no __init__.py, hence the top-level names.
 module = [
   "conftest",
+  "test_account",
+  "test_auth",
   "test_cli",
+  "test_cli_account",
+  "test_cli_session",
   "test_client",
   "test_get",
   "test_http",

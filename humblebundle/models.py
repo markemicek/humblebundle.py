@@ -19,12 +19,13 @@ The untouched source object from humblebundle.com is always available through
 from __future__ import annotations
 
 import warnings
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, fields
 from datetime import datetime
 from enum import Enum
 from typing import Any, Generic, TypeVar
 
+from ._auth._models import Secret
 from ._values import (
     BASE_URL,
     absolute_url,
@@ -39,13 +40,25 @@ from ._values import (
 )
 
 __all__ = [
+    "Account",
     "Bundle",
     "BundleItem",
     "Category",
     "ChoiceGame",
     "CriticReview",
+    "DownloadFile",
+    "DownloadManifest",
     "HumbleChoice",
+    "Library",
+    "LibraryDownload",
+    "LibraryItem",
+    "LibraryKey",
+    "LibrarySort",
     "Money",
+    "Order",
+    "OrderHistory",
+    "OrderItem",
+    "OrderSort",
     "Product",
     "ProductCollection",
     "Store",
@@ -59,6 +72,7 @@ __all__ = [
     "StoreSection",
     "StoreSort",
     "Tier",
+    "Wallet",
     "describe_models",
 ]
 
@@ -67,6 +81,45 @@ STORE_URL = f"{BASE_URL}/store"
 
 #: Fields that are deliberately hidden from ``keys()``/``to_dict()``.
 _HIDDEN_FIELDS = frozenset({"raw"})
+
+#: Aliases accepted by :meth:`LibrarySort.coerce`.
+_LIBRARY_SORT_ALIASES = {
+    "": "mostRecent",
+    "mostrecent": "mostRecent",
+    "most-recent": "mostRecent",
+    "recent": "mostRecent",
+    "newest": "mostRecent",
+    "date": "mostRecent",
+    "atoz": "aToZ",
+    "a-z": "aToZ",
+    "az": "aToZ",
+    "alphabetical": "aToZ",
+    "title": "aToZ",
+    "ztoa": "zToA",
+    "z-a": "zToA",
+    "za": "zToA",
+    "reverse": "zToA",
+}
+
+#: Aliases accepted by :meth:`OrderSort.coerce`.
+_ORDER_SORT_ALIASES = {
+    "": "newest",
+    "newest": "newest",
+    "recent": "newest",
+    "date": "newest",
+    "created": "newest",
+    "oldest": "oldest",
+    "reverse": "oldest",
+    "total": "total",
+    "price": "total",
+    "amount": "total",
+    "cost": "total",
+    "status": "status",
+    "state": "status",
+    "number": "number",
+    "order": "number",
+    "order-number": "number",
+}
 
 #: Aliases accepted by :meth:`StoreSort.coerce`.
 _STORE_SORT_ALIASES = {
@@ -262,23 +315,12 @@ def _jsonable(value: Any) -> Any:
     """Convert a model value into something ``json.dumps`` accepts."""
     if isinstance(value, Enum):
         return value.value
-    if isinstance(
-        value,
-        (
-            Money,
-            Product,
-            Tier,
-            HumbleChoice,
-            Store,
-            StoreSearch,
-            StoreSection,
-            StoreDistribution,
-            StoreEdition,
-            StoreLink,
-            CriticReview,
-        ),
-    ):
-        return value.to_dict()
+    if isinstance(value, Secret):
+        # The value must never leave the process through a serialised payload.
+        return str(value)
+    to_dict = getattr(value, "to_dict", None)
+    if callable(to_dict):
+        return to_dict()
     if isinstance(value, datetime):
         return value.isoformat()
     if isinstance(value, Mapping):
@@ -1959,6 +2001,1504 @@ class StoreSearch(Mapping[str, StoreProduct]):
         )
 
 
+# -- library, wallet, orders and account -----------------------------------
+
+
+class LibrarySort(str, Enum):
+    """Sort orders accepted by :meth:`HumbleBundleClient.library`.
+
+    The site sorts the library server-side and expects its own value, so the
+    friendly aliases are translated by :meth:`coerce`::
+
+        >>> LibrarySort.coerce("a-z").value
+        'aToZ'
+        >>> LibrarySort.coerce("newest").value
+        'mostRecent'
+    """
+
+    MOST_RECENT = "mostRecent"
+    TITLE_A_TO_Z = "aToZ"
+    TITLE_Z_TO_A = "zToA"
+
+    @classmethod
+    def coerce(cls, value: LibrarySort | str | None) -> LibrarySort:
+        """Return ``value`` as a :class:`LibrarySort` (``None`` means recent).
+
+        Args:
+            value: A :class:`LibrarySort`, a value such as ``"aToZ"``, an alias
+                such as ``"a-z"``, or ``None``.
+
+        Returns:
+            The matching sort order.
+
+        Raises:
+            ValueError: If the value is not a known sort order.
+        """
+        if value is None:
+            return cls.MOST_RECENT
+        if isinstance(value, cls):
+            return value
+
+        text = str(value).strip().lower()
+        canonical = _LIBRARY_SORT_ALIASES.get(text)
+        if canonical is not None:
+            return cls(canonical)
+        raise ValueError(
+            f"unknown library sort {value!r}; expected one of "
+            f"{', '.join(member.value for member in cls)}"
+        )
+
+
+class OrderSort(str, Enum):
+    """How :meth:`HumbleBundleClient.orders` orders the result.
+
+    Order history is rendered by the server in date order with no sort
+    parameter, so the client sorts locally::
+
+        >>> OrderSort.coerce("price").value
+        'total'
+    """
+
+    NEWEST = "newest"
+    OLDEST = "oldest"
+    TOTAL = "total"
+    STATUS = "status"
+    NUMBER = "number"
+
+    @classmethod
+    def coerce(cls, value: OrderSort | str | None) -> OrderSort:
+        """Return ``value`` as an :class:`OrderSort` (``None`` means newest).
+
+        Args:
+            value: An :class:`OrderSort`, a value such as ``"total"``, an alias
+                such as ``"price"``, or ``None``.
+
+        Returns:
+            The matching sort order.
+
+        Raises:
+            ValueError: If the value is not a known sort order.
+        """
+        if value is None:
+            return cls.NEWEST
+        if isinstance(value, cls):
+            return value
+
+        text = str(value).strip().lower()
+        canonical = _ORDER_SORT_ALIASES.get(text)
+        if canonical is not None:
+            return cls(canonical)
+        raise ValueError(
+            f"unknown order sort {value!r}; expected one of "
+            f"{', '.join(member.value for member in cls)}"
+        )
+
+
+def _localised(value: Any) -> str | None:
+    """Return the English text of a localised value such as ``{"en": "..."}``."""
+    if isinstance(value, Mapping):
+        english = value.get("en")
+        if english:
+            return _opt_str(english)
+        return _opt_str(next(iter(value.values()), None))
+    return _opt_str(value)
+
+
+def _money_list(entries: Any) -> tuple[tuple[str, Money], ...]:
+    """Return ``entries`` as de-duplicated ``(name, Money)`` pairs, skipping junk.
+
+    Tax portions name themselves directly; charity splits use a localised
+    ``{"en": ...}`` name, so both shapes are accepted.
+    """
+    named: dict[str, Money] = {}
+    for entry in entries or ():
+        if not isinstance(entry, Mapping):
+            continue
+        label = _localised(entry.get("name")) or _opt_str(entry.get("key") or entry.get("label"))
+        if not label:
+            continue
+        money = Money.from_payload(entry.get("amount") or entry.get("money"))
+        named.setdefault(label, money or Money())
+    return tuple(named.items())
+
+
+def _tax_lines(taxed: Mapping[str, Any]) -> tuple[tuple[str, Money], ...]:
+    """Return the tax breakdown of an order, or a single total when unbroken.
+
+    Some orders publish tax portions whose amounts are all zero (the site only
+    fills the per-line rates), so the breakdown is dropped in favour of the
+    authoritative ``totalTax`` rather than showing lines that do not add up.
+    """
+    portions = tuple(
+        (name, money) for name, money in _money_list(taxed.get("taxPortions")) if money.amount
+    )
+    if portions:
+        return portions
+
+    total = Money.from_payload(taxed.get("totalTax"))
+    if total and total.amount:
+        return (("Tax", total),)
+    return ()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
+class DownloadFile:
+    """One downloadable artefact of a library item.
+
+    humblebundle.com publishes the inventory (name, size, checksums) and signs
+    the URLs separately, so :attr:`url` is only filled in by
+    :meth:`HumbleBundleClient.download_manifest`.
+
+    Attributes:
+        name: Format label shown on the site, e.g. ``"ZIP"`` or ``"PDF"``.
+        filename: File name inside the download, e.g. ``"book.pdf"``.
+        size: Human-readable size as published, e.g. ``"156.9 MB"``.
+        size_bytes: Exact size in bytes, when published.
+        md5: MD5 checksum of the file, when published.
+        sha1: SHA-1 checksum of the file, when published.
+        arch: Architecture hint such as ``"64"``, or ``None``.
+        uploaded_at: Upload timestamp.
+        url: Signed direct download URL, once the manifest is built.
+        torrent_url: Signed BitTorrent URL, once the manifest is built.
+        stream_urls: Streaming URLs (for example audio previews).
+    """
+
+    name: str | None = field(default=None, metadata={"doc": "Format label, e.g. ZIP."})
+    filename: str | None = field(default=None, metadata={"doc": "File name of the download."})
+    size: str | None = field(default=None, metadata={"doc": "Human-readable size."})
+    size_bytes: int | None = field(default=None, metadata={"doc": "Exact size in bytes."})
+    md5: str | None = field(default=None, metadata={"doc": "MD5 checksum, when published."})
+    sha1: str | None = field(default=None, metadata={"doc": "SHA-1 checksum, when published."})
+    arch: str | None = field(default=None, metadata={"doc": "Architecture hint."})
+    uploaded_at: datetime | None = field(default=None, metadata={"doc": "Upload timestamp."})
+    url: str | None = field(default=None, metadata={"doc": "Signed direct download URL."})
+    torrent_url: str | None = field(default=None, metadata={"doc": "Signed BitTorrent URL."})
+    stream_urls: tuple[str, ...] = field(
+        default_factory=tuple, metadata={"doc": "Streaming URLs for this file."}
+    )
+
+    @classmethod
+    def from_payload(
+        cls,
+        payload: Mapping[str, Any],
+        *,
+        signed: Mapping[str, str] | None = None,
+    ) -> DownloadFile:
+        """Build a file from one ``downloadStruct`` entry.
+
+        Args:
+            payload: A ``downloadStruct`` entry.
+            signed: Filename to signed-URL mapping for this download, when the
+                item's URLs have already been requested.
+
+        Returns:
+            The parsed file. ``url`` and ``torrent_url`` stay ``None`` when no
+            signature was supplied.
+        """
+        urls = payload.get("url")
+        urls = urls if isinstance(urls, Mapping) else {}
+        filename = _opt_str(urls.get("web"))
+
+        streams: list[str] = []
+        for key in ("hdStreamUrl", "sdStreamUrl"):
+            value = _opt_str(payload.get(key))
+            if value:
+                streams.append(value)
+
+        return cls(
+            name=_opt_str(payload.get("name")),
+            filename=filename,
+            size=_opt_str(payload.get("size")),
+            size_bytes=_opt_int(payload.get("fileSize")),
+            md5=_opt_str(payload.get("md5")),
+            sha1=_opt_str(payload.get("sha1")),
+            arch=_opt_str(payload.get("arch")),
+            uploaded_at=parse_datetime(payload.get("uploadedAt")),
+            url=_opt_str((signed or {}).get(filename)) if filename else None,
+            torrent_url=(_opt_str((signed or {}).get(f"{filename}.torrent")) if filename else None),
+            stream_urls=tuple(streams),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the file as a JSON-serialisable dictionary."""
+        return _jsonable(
+            {
+                "name": self.name,
+                "filename": self.filename,
+                "size": self.size,
+                "size_bytes": self.size_bytes,
+                "md5": self.md5,
+                "sha1": self.sha1,
+                "arch": self.arch,
+                "uploaded_at": self.uploaded_at,
+                "url": self.url,
+                "torrent_url": self.torrent_url,
+                "stream_urls": self.stream_urls,
+            }
+        )
+
+    def __str__(self) -> str:
+        parts = [self.name or "FILE"]
+        if self.size:
+            parts.append(self.size)
+        elif self.size_bytes:
+            parts.append(f"{self.size_bytes:,} bytes")
+        return " ".join(parts)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
+class LibraryDownload:
+    """One download group of a library item (a platform or format bundle).
+
+    humblebundle.com nests downloads two levels deep: an entitlement holds
+    *subproducts* (``entitlements.downloads``) and each subproduct holds the
+    actual download groups (``downloads[].downloads[]``) that carry files.
+    :meth:`groups_from_entitlement` flattens that into one object per group, so
+    the rest of the library never has to know about the nesting.
+
+    Attributes:
+        key: The site's download key, e.g. ``"projectwinter_soundtrack_audio"``.
+        entitlement_id: Id of the ``entitlements.downloads`` entry that owns the
+            group. The signed-URL server action is keyed by these ids.
+        title: Display title of the download.
+        subproduct: Machine name of the subproduct that owns the group.
+        platform: Platform label such as ``"audio"``, ``"windows"``, ``"ebook"``.
+        download_type: The site's internal download type.
+        delivery_methods: Delivery methods such as ``("audio-download",)``.
+        desktop_app_only: Whether the download needs the Humble desktop app.
+        notes: Publisher notes about this download.
+        files: The files this download contains.
+    """
+
+    key: str = field(metadata={"doc": "The site's download key."})
+    entitlement_id: str | None = field(
+        default=None, metadata={"doc": "Id of the owning entitlement entry."}
+    )
+    title: str | None = field(default=None, metadata={"doc": "Display title."})
+    subproduct: str | None = field(
+        default=None, metadata={"doc": "Machine name of the owning subproduct."}
+    )
+    platform: str | None = field(default=None, metadata={"doc": "Platform label."})
+    download_type: str | None = field(default=None, metadata={"doc": "Internal download type."})
+    delivery_methods: tuple[str, ...] = field(
+        default_factory=tuple, metadata={"doc": "Delivery methods for this download."}
+    )
+    desktop_app_only: bool | None = field(
+        default=None, metadata={"doc": "Whether the Humble desktop app is required."}
+    )
+    notes: str | None = field(default=None, metadata={"doc": "Publisher notes."})
+    files: tuple[DownloadFile, ...] = field(
+        default_factory=tuple, metadata={"doc": "Files in this download."}
+    )
+
+    @staticmethod
+    def signed_urls(payload: Mapping[str, Any]) -> dict[str, dict[str, str]]:
+        """Flatten a subproduct's ``signedUrls`` into ``download key -> URLs``.
+
+        The site signs URLs per subproduct and per download group::
+
+            {"subproductMachineName": "x", "signedUrls": {"x": {"group": {"a.zip": "https://..."}}}}
+
+        Args:
+            payload: A subproduct entry, or anything else (which yields ``{}``).
+
+        Returns:
+            A mapping of download key to ``filename -> signed URL``.
+        """
+        signed = payload.get("signedUrls")
+        signed = signed.get("signedUrls") if isinstance(signed, Mapping) else None
+        if not isinstance(signed, Mapping):
+            return {}
+
+        flattened: dict[str, dict[str, str]] = {}
+        for by_group in signed.values():
+            if not isinstance(by_group, Mapping):
+                continue
+            for group_key, files in by_group.items():
+                if isinstance(files, Mapping):
+                    entry = {str(name): str(url) for name, url in files.items()}
+                    flattened.setdefault(str(group_key), {}).update(entry)
+        return flattened
+
+    @classmethod
+    def from_payload(
+        cls,
+        payload: Mapping[str, Any],
+        *,
+        signed: Mapping[str, Mapping[str, str]] | None = None,
+        subproduct: str | None = None,
+        title: str | None = None,
+        entitlement_id: str | None = None,
+    ) -> LibraryDownload:
+        """Build one download group from a ``downloadStruct``-bearing entry.
+
+        Args:
+            payload: A download group (an entry with ``key`` and
+                ``downloadStruct``), or a subproduct whose ``downloads`` list is
+                used to pick the first group.
+            signed: Signed URLs keyed by download key, as returned by the site.
+            subproduct: Machine name of the owning subproduct.
+            title: Title to fall back to when the group has none of its own.
+            entitlement_id: Id of the ``entitlements.downloads`` entry that owns
+                this group. Defaults to the payload's own ``id``, which is the
+                entitlement id when the payload is a subproduct.
+
+        Returns:
+            The parsed download.
+        """
+        nested = payload.get("downloads")
+        if isinstance(nested, list):
+            first = next((entry for entry in nested if isinstance(entry, Mapping)), None)
+            if first is not None:
+                return cls.from_payload(
+                    first,
+                    signed=signed,
+                    subproduct=subproduct,
+                    title=title or _opt_str(payload.get("title")),
+                    entitlement_id=entitlement_id or _opt_str(payload.get("id")),
+                )
+
+        key = _opt_str(payload.get("key")) or _opt_str(payload.get("id")) or ""
+        urls = (signed or {}).get(key)
+        urls = urls if isinstance(urls, Mapping) else None
+
+        files: list[DownloadFile] = []
+        for entry in payload.get("downloadStruct") or ():
+            if isinstance(entry, Mapping):
+                files.append(DownloadFile.from_payload(entry, signed=urls))
+
+        return cls(
+            key=key,
+            entitlement_id=entitlement_id or _opt_str(payload.get("id")),
+            title=_opt_str(payload.get("title")) or title,
+            subproduct=subproduct,
+            platform=_opt_str(payload.get("platform")),
+            download_type=_opt_str(payload.get("type")),
+            delivery_methods=text_list(payload.get("deliveryMethods")),
+            desktop_app_only=_opt_bool(payload.get("desktopAppOnly")),
+            notes=plain_text(payload.get("notes")) or _opt_str(payload.get("notes")),
+            files=tuple(files),
+        )
+
+    @classmethod
+    def groups_from_entitlement(cls, payload: Mapping[str, Any]) -> tuple[LibraryDownload, ...]:
+        """Flatten one ``entitlements.downloads`` entry into its groups.
+
+        The item detail page nests the real download groups inside a subproduct
+        (``entitlements.downloads[].downloads[]``), and that subproduct also
+        carries the already-signed URLs for them. Library listing rows stop at
+        the subproduct and publish ``downloads: null``, so a listing entry
+        yields a single group with no files.
+
+        Args:
+            payload: One entry of ``entitlements.downloads``.
+
+        Returns:
+            One :class:`LibraryDownload` per download group, with signed URLs
+            filled in when the payload published them.
+        """
+        signed = cls.signed_urls(payload)
+        block = payload.get("signedUrls")
+        block = block if isinstance(block, Mapping) else {}
+        subproduct = _opt_str(block.get("subproductMachineName")) or _opt_str(payload.get("id"))
+        title = _opt_str(payload.get("title"))
+        # The outer entry's ``id`` is the entitlement the signed-URL action takes;
+        # the nested groups carry their own (unrelated) ids.
+        entitlement_id = _opt_str(payload.get("id"))
+
+        nested = payload.get("downloads")
+        if isinstance(nested, list):
+            groups = [
+                cls.from_payload(
+                    entry,
+                    signed=signed,
+                    subproduct=subproduct,
+                    title=title,
+                    entitlement_id=entitlement_id,
+                )
+                for entry in nested
+                if isinstance(entry, Mapping)
+            ]
+            if groups:
+                return tuple(groups)
+
+        return (
+            cls.from_payload(
+                payload,
+                signed=signed,
+                subproduct=subproduct,
+                title=title,
+                entitlement_id=entitlement_id,
+            ),
+        )
+
+    @property
+    def total_bytes(self) -> int:
+        """Sum of :attr:`DownloadFile.size_bytes` over :attr:`files`."""
+        return sum(item.size_bytes or 0 for item in self.files)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the download as a JSON-serialisable dictionary."""
+        return {
+            "key": self.key,
+            "entitlement_id": self.entitlement_id,
+            "title": self.title,
+            "subproduct": self.subproduct,
+            "platform": self.platform,
+            "download_type": self.download_type,
+            "delivery_methods": list(self.delivery_methods),
+            "desktop_app_only": self.desktop_app_only,
+            "notes": self.notes,
+            "total_bytes": self.total_bytes,
+            "files": [item.to_dict() for item in self.files],
+        }
+
+    def __str__(self) -> str:
+        label = self.title or self.key
+        if self.platform and self.platform.casefold() not in label.casefold():
+            return f"{label} ({self.platform})"
+        return label
+
+
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
+class LibraryKey:
+    """A product key (or a redemption link) attached to a library item.
+
+    The key material is held in :class:`humblebundle.Secret`, so it never
+    reaches ``repr()``, logging or :meth:`to_dict`. Use :meth:`reveal` when you
+    actually need the string.
+
+    Attributes:
+        title: Display title of the key entry.
+        subtitle: Secondary label, such as the platform.
+        key: The redeemable key, redacted everywhere except :meth:`reveal`.
+        key_type: What kind of redemption this is (e.g. ``"steam"``).
+        redeemable: Whether the key can still be redeemed.
+        direct_redeem: Whether the site redeems it through its own button.
+        redeemed_at: When the key was redeemed, if it was.
+        expired: Whether the key has expired.
+        unavailable_after: Date after which the key cannot be redeemed.
+        redemption_url: Link to redeem the key on the publisher's site.
+        instructions: Plain-text redemption instructions, when published.
+        raw: Untouched source object.
+    """
+
+    title: str | None = field(default=None, metadata={"doc": "Display title of the key."})
+    subtitle: str | None = field(default=None, metadata={"doc": "Secondary label."})
+    key: Secret | None = field(
+        default=None, repr=False, metadata={"doc": "The key, redacted by default."}
+    )
+    key_type: str | None = field(default=None, metadata={"doc": "Kind of redemption."})
+    redeemable: bool | None = field(default=None, metadata={"doc": "Whether it is redeemable."})
+    direct_redeem: bool | None = field(
+        default=None, metadata={"doc": "Whether the site redeems it itself."}
+    )
+    redeemed_at: datetime | None = field(default=None, metadata={"doc": "Redemption timestamp."})
+    expired: bool | None = field(default=None, metadata={"doc": "Whether the key expired."})
+    unavailable_after: datetime | None = field(
+        default=None, metadata={"doc": "Redemption deadline."}
+    )
+    redemption_url: str | None = field(default=None, metadata={"doc": "Redemption link."})
+    instructions: str | None = field(
+        default=None, metadata={"doc": "Plain-text redemption instructions."}
+    )
+    raw: Mapping[str, Any] = field(
+        default_factory=dict, repr=False, compare=False, metadata={"doc": "Source object."}
+    )
+
+    @classmethod
+    def from_payload(cls, payload: Mapping[str, Any]) -> LibraryKey:
+        """Build a key from one ``entitlements.keys`` entry.
+
+        Args:
+            payload: The key entry.
+
+        Returns:
+            The parsed key, with the key material wrapped in a
+            :class:`humblebundle.Secret`.
+        """
+        redemption = payload.get("redemptionData")
+        redemption = redemption if isinstance(redemption, Mapping) else {}
+        material = (
+            _opt_str(redemption.get("keyFormatted"))
+            or _opt_str(payload.get("gameKey"))
+            or _opt_str(payload.get("key"))
+        )
+
+        return cls(
+            title=_opt_str(payload.get("title")),
+            subtitle=_opt_str(payload.get("subTitle")),
+            key=Secret(material) if material else None,
+            key_type=_opt_str(payload.get("keyIntegrationId")) or _opt_str(payload.get("type")),
+            redeemable=_opt_bool(payload.get("redeemable")),
+            direct_redeem=_opt_bool(payload.get("directRedeem")),
+            redeemed_at=parse_datetime(payload.get("redeemedAt")),
+            expired=_opt_bool(payload.get("expired")),
+            unavailable_after=parse_datetime(payload.get("unavailableAfter")),
+            redemption_url=_opt_str(payload.get("customCtaUrl")),
+            instructions=plain_text(payload.get("instructionsHtml")),
+            raw=payload,
+        )
+
+    def reveal(self) -> str | None:
+        """Return the key material.
+
+        Returns:
+            The key, or ``None`` when the entry carries no key.
+        """
+        return self.key.reveal() if self.key is not None else None
+
+    @property
+    def is_redeemed(self) -> bool:
+        """Whether the key has already been redeemed."""
+        return self.redeemed_at is not None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the key as a JSON-serialisable dictionary, with the key redacted."""
+        return _jsonable(
+            {
+                "title": self.title,
+                "subtitle": self.subtitle,
+                "key": self.key,
+                "key_type": self.key_type,
+                "redeemable": self.redeemable,
+                "direct_redeem": self.direct_redeem,
+                "redeemed_at": self.redeemed_at,
+                "expired": self.expired,
+                "unavailable_after": self.unavailable_after,
+                "redemption_url": self.redemption_url,
+                "instructions": self.instructions,
+            }
+        )
+
+    def __repr__(self) -> str:
+        return f"LibraryKey({(self.title or self.key_type or 'key')!r})"
+
+    def __str__(self) -> str:
+        return self.title or self.key_type or "key"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
+class LibraryItem(Product):
+    """One product the signed-in account owns.
+
+    Attributes:
+        subtitle: Secondary label such as the bundle the product came from.
+        item_type: The site's item type (usually ``"content-entitlement"``).
+        content_type: Delivery family: ``"steam"``, ``"download_drm_free"``,
+            ``"uplay"``, ``"external_key"``, ``"generic"``, ``"bundle"``, ...
+        content_id: The site's content identifier.
+        product_entitlement_id: Identifier used by the download actions.
+        delivery_methods: How the item is delivered.
+        release_date: Release date of the product.
+        choice_date: The Humble Choice month it came from, if any.
+        preorder: Whether it was a pre-order.
+        product_keys: Product keys attached to the item.
+        downloads: Download groups attached to the item.
+        library_url: URL of the item's library page.
+    """
+
+    subtitle: str | None = field(default=None, metadata={"doc": "Secondary label."})
+    item_type: str | None = field(default=None, metadata={"doc": "The site's item type."})
+    content_type: str | None = field(default=None, metadata={"doc": "Delivery family, e.g. steam."})
+    content_id: str | None = field(default=None, metadata={"doc": "Content identifier."})
+    product_entitlement_id: str | None = field(
+        default=None, metadata={"doc": "Identifier used by the download actions."}
+    )
+    delivery_methods: tuple[str, ...] = field(
+        default_factory=tuple, metadata={"doc": "How the item is delivered."}
+    )
+    release_date: datetime | None = field(default=None, metadata={"doc": "Release date."})
+    choice_date: datetime | None = field(
+        default=None, metadata={"doc": "Humble Choice month it came from."}
+    )
+    preorder: bool | None = field(default=None, metadata={"doc": "Whether it was a pre-order."})
+    product_keys: tuple[LibraryKey, ...] = field(
+        default_factory=tuple, metadata={"doc": "Product keys attached to the item."}
+    )
+    downloads: tuple[LibraryDownload, ...] = field(
+        default_factory=tuple, metadata={"doc": "Download groups attached to the item."}
+    )
+    library_url: str | None = field(default=None, metadata={"doc": "The item's library page."})
+
+    @classmethod
+    def from_payload(
+        cls, payload: Mapping[str, Any], *, key: str | None = None
+    ) -> LibraryItem | None:
+        """Build a library item from a library row or a ``userLibraryItem``.
+
+        A listing row's ``id`` *is* the library item id, but the detail page's
+        ``userLibraryItem.id`` is the product id instead: the page is addressed
+        by the library item id in its URL. Pass the id the page was fetched with
+        as ``key`` so the item keeps the identity every other call expects.
+
+        Args:
+            payload: A listing entry or the detail object.
+            key: The library item id to use instead of the payload's ``id``.
+
+        Returns:
+            The item, or ``None`` when the payload has no id.
+        """
+        item_id = key or _opt_str(payload.get("id"))
+        if not item_id:
+            return None
+
+        entitlements = payload.get("entitlements")
+        entitlements = entitlements if isinstance(entitlements, Mapping) else {}
+
+        keys = [
+            LibraryKey.from_payload(entry)
+            for entry in entitlements.get("keys") or ()
+            if isinstance(entry, Mapping)
+        ]
+        downloads = [
+            group
+            for entry in entitlements.get("downloads") or ()
+            if isinstance(entry, Mapping)
+            for group in LibraryDownload.groups_from_entitlement(entry)
+        ]
+
+        return cls(
+            key=item_id,
+            title=_opt_str(payload.get("title")),
+            subtitle=_opt_str(payload.get("subTitle")),
+            item_type=_opt_str(payload.get("itemType")),
+            content_type=_opt_str(payload.get("type")),
+            content_id=_opt_str(payload.get("contentId")),
+            product_entitlement_id=_opt_str(payload.get("productEntitlementId")),
+            delivery_methods=text_list(payload.get("deliveryMethods")),
+            release_date=parse_datetime(payload.get("releaseDate")),
+            choice_date=parse_datetime(payload.get("choiceDate")),
+            preorder=_opt_bool(payload.get("preOrder")),
+            product_keys=tuple(keys),
+            downloads=tuple(downloads),
+            library_url=f"{BASE_URL}/home/library/content/{item_id}",
+            raw=payload,
+        )
+
+    @property
+    def is_bundle(self) -> bool:
+        """Whether this entry is a bundle rather than a single product.
+
+        A bundle purchase lists the products it contains as separate entries,
+        each naming the bundle in :attr:`subtitle`; the bundle itself is the
+        entry whose :attr:`content_type` is ``"bundle"``.
+        """
+        return (self.content_type or "").strip().casefold() == "bundle"
+
+    @property
+    def has_keys(self) -> bool:
+        """Whether the item carries a product key."""
+        return any(entry.key is not None for entry in self.product_keys)
+
+    @property
+    def has_downloads(self) -> bool:
+        """Whether the item carries downloadable files."""
+        return any(entry.files for entry in self.downloads)
+
+    @property
+    def platforms(self) -> tuple[str, ...]:
+        """Platform labels of :attr:`downloads`."""
+        return tuple(dict.fromkeys(entry.platform for entry in self.downloads if entry.platform))
+
+    @property
+    def files(self) -> tuple[DownloadFile, ...]:
+        """Every file of every download group, in page order."""
+        return tuple(item for entry in self.downloads for item in entry.files)
+
+    def download(self, *, platform: str | None = None) -> LibraryDownload | None:
+        """Return the download group for ``platform`` (or the first one).
+
+        Args:
+            platform: Platform label such as ``"audio"``. ``None`` returns the
+                first group, so single-platform items need no argument.
+
+        Returns:
+            The matching group, or ``None`` when the item has no downloads.
+        """
+        if platform is None:
+            return self.downloads[0] if self.downloads else None
+        wanted = platform.strip().casefold()
+        for entry in self.downloads:
+            if (entry.platform or "").casefold() == wanted:
+                return entry
+        return None
+
+    def redeemable_keys(self) -> tuple[LibraryKey, ...]:
+        """Return the keys that have not been redeemed or expired."""
+        return tuple(
+            entry for entry in self.product_keys if not entry.is_redeemed and not entry.expired
+        )
+
+    def to_dict(self, *, include_raw: bool = False) -> dict[str, Any]:
+        """Return the item as a JSON-serialisable dictionary."""
+        data = Product.to_dict(self, include_raw=include_raw)
+        data["has_keys"] = self.has_keys
+        data["has_downloads"] = self.has_downloads
+        data["is_bundle"] = self.is_bundle
+        return data
+
+    def __repr__(self) -> str:
+        labels = []
+        if self.has_keys:
+            labels.append(f"{len(self.product_keys)} key(s)")
+        if self.has_downloads:
+            labels.append(f"{len(self.files)} file(s)")
+        detail = f" [{', '.join(labels)}]" if labels else ""
+        return f"LibraryItem({(self.title or self.key)!r}{detail})"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
+class Library(Mapping[str, LibraryItem]):
+    """One page of the signed-in account's library.
+
+    The object is a mapping of item id to :class:`LibraryItem`, and it also
+    reports the query, pagination and sort order of the request::
+
+        library = HumbleBundleClient(auth=auth).library()
+        library.total                 # number of owned items
+        library.titles                # {id: title}
+        library.next_page()           # the following page, if any
+
+    Attributes:
+        query: The library search text (empty for the whole library).
+        page: Page number, starting at 1.
+        pages: Number of available pages.
+        total: Total number of owned items.
+        per_page: Items requested per page.
+        sort: Sort order sent to the site.
+        entries: Mapping of item id to :class:`LibraryItem`.
+        url: URL of the listing request.
+        raw: Untouched listing block.
+    """
+
+    query: str = field(default="", metadata={"doc": "Library search text."})
+    page: int = field(default=1, metadata={"doc": "Page number, starting at 1."})
+    pages: int = field(default=0, metadata={"doc": "Number of available pages."})
+    total: int = field(default=0, metadata={"doc": "Total number of owned items."})
+    per_page: int = field(default=0, metadata={"doc": "Items requested per page."})
+    sort: str | None = field(default=None, metadata={"doc": "Sort order sent to the site."})
+    entries: ProductCollection[LibraryItem] = field(
+        default_factory=ProductCollection, metadata={"doc": "Item id to LibraryItem mapping."}
+    )
+    url: str | None = field(default=None, metadata={"doc": "URL of the listing request."})
+    raw: Mapping[str, Any] = field(
+        default_factory=dict, repr=False, compare=False, metadata={"doc": "Source object."}
+    )
+    _client: Any = field(
+        default=None,
+        repr=False,
+        compare=False,
+        metadata={"doc": "Client used to fetch adjacent pages."},
+    )
+
+    def __getitem__(self, key: str) -> LibraryItem:
+        return self.entries[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.entries)
+
+    def __len__(self) -> int:
+        return len(self.entries)
+
+    def __repr__(self) -> str:
+        return f"Library(page {self.page}/{self.pages or 1}, {self.total} items)"
+
+    @property
+    def first(self) -> LibraryItem | None:
+        """Return the first item, or ``None`` when this page is empty."""
+        return self.entries.first
+
+    @property
+    def titles(self) -> dict[str, str]:
+        """Return an ``item id -> title`` mapping."""
+        return self.entries.titles
+
+    @property
+    def has_next(self) -> bool:
+        """Whether a later page exists."""
+        return self.page < self.pages
+
+    @property
+    def has_previous(self) -> bool:
+        """Whether an earlier page exists."""
+        return self.page > 1
+
+    def next_page(self) -> Library:
+        """Fetch the following page of the library.
+
+        Returns:
+            The next :class:`Library`.
+
+        Raises:
+            ValueError: When this is the last page.
+        """
+        return self._page(self.page + 1)
+
+    def previous_page(self) -> Library:
+        """Fetch the previous page of the library.
+
+        Returns:
+            The previous :class:`Library`.
+
+        Raises:
+            ValueError: When this is the first page.
+        """
+        return self._page(self.page - 1)
+
+    def _page(self, number: int) -> Library:
+        if not self.has_next and number > self.page:
+            raise ValueError(f"page {self.page} is the last page of the library")
+        if not self.has_previous and number < self.page:
+            raise ValueError(f"page {self.page} is the first page of the library")
+
+        client = self._client
+        if client is None:
+            from .client import HumbleBundleClient
+
+            client = HumbleBundleClient()
+        return client.library(
+            page=number,
+            per_page=self.per_page or 100,
+            sort=self.sort,
+            query=self.query,
+        )
+
+    def search(self, query: str) -> Library:
+        """Fetch the library filtered by ``query``.
+
+        Args:
+            query: Text to search titles for, server-side.
+
+        Returns:
+            A new :class:`Library` holding the first page of matches.
+        """
+        client = self._client
+        if client is None:
+            from .client import HumbleBundleClient
+
+            client = HumbleBundleClient()
+        return client.library(query=query, per_page=self.per_page or 100, sort=self.sort)
+
+    def to_dict(self, *, include_raw: bool = False) -> dict[str, Any]:
+        """Return the page as a JSON-serialisable dictionary."""
+        data: dict[str, Any] = {
+            "query": self.query,
+            "page": self.page,
+            "pages": self.pages,
+            "total": self.total,
+            "per_page": self.per_page,
+            "sort": self.sort,
+            "items": self.entries.to_dict(include_raw=include_raw),
+        }
+        if include_raw and self.raw:
+            data["raw"] = _jsonable(self.raw)
+        return data
+
+    @classmethod
+    def from_block(
+        cls,
+        block: Mapping[str, Any],
+        *,
+        query: str = "",
+        page: int = 1,
+        per_page: int = 0,
+        sort: str | None = None,
+        url: str | None = None,
+        client: Any = None,
+    ) -> Library:
+        """Build a library page from a parsed listing block."""
+        pagination = block.get("pagination")
+        pagination = pagination if isinstance(pagination, Mapping) else {}
+
+        items: dict[str, LibraryItem] = {}
+        for entry in block.get("results") or ():
+            if not isinstance(entry, Mapping):
+                continue
+            item = LibraryItem.from_payload(entry)
+            if item is not None:
+                items.setdefault(item.key, item)
+
+        return cls(
+            query=query,
+            page=_opt_int(pagination.get("page")) or page,
+            pages=_opt_int(pagination.get("totalPages")) or 0,
+            total=_opt_int(pagination.get("totalDocs")) or len(items),
+            per_page=per_page,
+            sort=sort or None,
+            entries=ProductCollection(items),
+            url=url,
+            raw=block,
+            _client=client,
+        )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
+class DownloadManifest:
+    """The signed download URLs of one library item.
+
+    This is the object a downloader needs: every file with the URL that serves
+    it. Nothing is fetched from the CDN, so the caller decides how (and whether)
+    to write anything to disk::
+
+        manifest = client.download_manifest("01234567-...")
+        for entry in manifest.files:
+            print(entry.filename, entry.url)
+
+    Attributes:
+        item_id: Id of the library item.
+        title: Title of the library item.
+        expires_at: When the signed URLs stop working.
+        files: The files, with :attr:`DownloadFile.url` filled in.
+        raw: Untouched response payload.
+    """
+
+    item_id: str = field(metadata={"doc": "Id of the library item."})
+    title: str | None = field(default=None, metadata={"doc": "Title of the item."})
+    expires_at: datetime | None = field(default=None, metadata={"doc": "URL expiry."})
+    files: tuple[DownloadFile, ...] = field(
+        default_factory=tuple, metadata={"doc": "Files, with signed URLs."}
+    )
+    raw: Mapping[str, Any] = field(
+        default_factory=dict, repr=False, compare=False, metadata={"doc": "Source object."}
+    )
+
+    def __iter__(self) -> Iterator[DownloadFile]:
+        return iter(self.files)
+
+    def __len__(self) -> int:
+        return len(self.files)
+
+    def __getitem__(self, index: int) -> DownloadFile:
+        return self.files[index]
+
+    def __repr__(self) -> str:
+        return f"DownloadManifest({(self.title or self.item_id)!r}, {len(self.files)} files)"
+
+    @property
+    def urls(self) -> dict[str, str]:
+        """Return a ``filename -> signed URL`` mapping."""
+        return {entry.filename: entry.url for entry in self.files if entry.filename and entry.url}
+
+    def file(self, name: str) -> DownloadFile | None:
+        """Return the file whose filename (or format label) matches ``name``.
+
+        Args:
+            name: A filename such as ``"book.pdf"`` or a format label such as
+                ``"ZIP"``. Matching is case-insensitive.
+
+        Returns:
+            The matching file, or ``None``.
+        """
+        wanted = name.strip().casefold()
+        for entry in self.files:
+            if (entry.filename or "").casefold() == wanted:
+                return entry
+        for entry in self.files:
+            if (entry.name or "").casefold() == wanted:
+                return entry
+        return None
+
+    def to_dict(self, *, include_raw: bool = False) -> dict[str, Any]:
+        """Return the manifest as a JSON-serialisable dictionary."""
+        data: dict[str, Any] = {
+            "item_id": self.item_id,
+            "title": self.title,
+            "expires_at": _jsonable(self.expires_at),
+            "files": [entry.to_dict() for entry in self.files],
+        }
+        if include_raw and self.raw:
+            data["raw"] = _jsonable(self.raw)
+        return data
+
+
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
+class Wallet(Product):
+    """The store credit balance of the signed-in account.
+
+    Attributes:
+        balance: The balance as a :class:`Money` value.
+        currency: ISO-4217 currency code of the balance.
+        total_minor: The balance in the smallest unit (for example cents).
+    """
+
+    balance: Money = field(default_factory=Money, metadata={"doc": "The balance as Money."})
+    currency: str | None = field(default=None, metadata={"doc": "ISO-4217 currency code."})
+    total_minor: int | None = field(
+        default=None, metadata={"doc": "Balance in the smallest currency unit."}
+    )
+
+    @classmethod
+    def from_payload(cls, payload: Mapping[str, Any]) -> Wallet:
+        """Build a wallet from the balance action's response.
+
+        Args:
+            payload: The balance block.
+
+        Returns:
+            The parsed wallet.
+        """
+        total = _opt_int(payload.get("totalMinor"))
+        currency = _opt_str(payload.get("currency"))
+        amount = round(total / 100, 2) if total is not None else None
+        return cls(
+            key="wallet",
+            title=currency,
+            balance=Money(amount, currency),
+            currency=currency,
+            total_minor=total,
+            raw=payload,
+        )
+
+    def to_dict(self, *, include_raw: bool = False) -> dict[str, Any]:
+        """Return the wallet as a JSON-serialisable dictionary."""
+        data = Product.to_dict(self, include_raw=include_raw)
+        data["balance"] = self.balance.to_dict()
+        return data
+
+    def __repr__(self) -> str:
+        return f"Wallet({self.balance})"
+
+    def __str__(self) -> str:
+        return str(self.balance)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
+class OrderItem(Product):
+    """One product inside an order.
+
+    Attributes:
+        quantity: Number of copies bought.
+        price: Unit price.
+        total_price: Price of this line, including quantity.
+        product_slug: Store slug of the product.
+        product_id: The store's product id.
+        category: Product category such as ``"bundle"`` or ``"game"``.
+        store_url: URL of the product's store page.
+    """
+
+    quantity: int | None = field(default=None, metadata={"doc": "Number of copies."})
+    price: Money | None = field(default=None, metadata={"doc": "Unit price."})
+    total_price: Money | None = field(default=None, metadata={"doc": "Line total."})
+    product_slug: str | None = field(default=None, metadata={"doc": "Store slug."})
+    product_id: str | None = field(default=None, metadata={"doc": "Store product id."})
+    category: str | None = field(default=None, metadata={"doc": "Product category."})
+    store_url: str | None = field(default=None, metadata={"doc": "Store page URL."})
+
+    @classmethod
+    def from_payload(cls, payload: Mapping[str, Any]) -> OrderItem | None:
+        """Build an order line from a commercetools ``lineItem``.
+
+        Args:
+            payload: The line item.
+
+        Returns:
+            The line, or ``None`` when it has no usable key.
+        """
+        variant = payload.get("variant")
+        variant = variant if isinstance(variant, Mapping) else {}
+        price = payload.get("price")
+        price = price if isinstance(price, Mapping) else {}
+        custom = payload.get("custom")
+        fields = custom.get("fields") if isinstance(custom, Mapping) else None
+        fields = fields if isinstance(fields, Mapping) else {}
+
+        slug = _localised(payload.get("productSlug"))
+        key = (
+            _opt_str(payload.get("productKey"))
+            or _opt_str(variant.get("sku"))
+            or _opt_str(payload.get("id"))
+        )
+        if not key:
+            return None
+
+        return cls(
+            key=key,
+            title=_localised(payload.get("name")),
+            quantity=_opt_int(payload.get("quantity")),
+            price=Money.from_payload(price.get("value")),
+            total_price=Money.from_payload(payload.get("totalPrice")),
+            product_slug=slug,
+            product_id=_opt_str(payload.get("productId")),
+            category=_opt_str(fields.get("productCategory")),
+            store_url=f"{STORE_URL}/{slug}" if slug else None,
+            raw=payload,
+        )
+
+    def to_dict(self, *, include_raw: bool = False) -> dict[str, Any]:
+        """Return the line as a JSON-serialisable dictionary."""
+        data = Product.to_dict(self, include_raw=include_raw)
+        data["price"] = self.price.to_dict() if self.price else None
+        data["total_price"] = self.total_price.to_dict() if self.total_price else None
+        return data
+
+    def __repr__(self) -> str:
+        return f"OrderItem({(self.title or self.key)!r})"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
+class Order(Product):
+    """One order from the account's order history.
+
+    Attributes:
+        order_id: The order's UUID, which its page is keyed by.
+        status: Order state, usually ``"Complete"``.
+        payment_status: Payment state, usually ``"Paid"``.
+        created_at: When the order was placed.
+        total: What was actually charged, including tax.
+        subtotal: The order total before tax.
+        tax_total: Tax charged on the order.
+        currency: ISO-4217 currency code of the order.
+        items: The products in the order.
+        taxes: Individual tax lines, as ``(name, Money)`` pairs.
+        donations: Charity donations included in the order.
+        payment_method: How the order was paid (e.g. ``"wallet"``).
+        email: The account e-mail the order was placed with.
+        country: Billing country code.
+        url: URL of the order's page.
+    """
+
+    order_id: str | None = field(default=None, metadata={"doc": "The order's UUID."})
+    status: str | None = field(default=None, metadata={"doc": "Order state."})
+    payment_status: str | None = field(default=None, metadata={"doc": "Payment state."})
+    created_at: datetime | None = field(default=None, metadata={"doc": "When it was placed."})
+    total: Money | None = field(default=None, metadata={"doc": "Charged amount, with tax."})
+    subtotal: Money | None = field(default=None, metadata={"doc": "Amount before tax."})
+    tax_total: Money | None = field(default=None, metadata={"doc": "Tax charged."})
+    currency: str | None = field(default=None, metadata={"doc": "ISO-4217 currency code."})
+    items: tuple[OrderItem, ...] = field(
+        default_factory=tuple, metadata={"doc": "Products in the order."}
+    )
+    taxes: tuple[tuple[str, Money], ...] = field(
+        default_factory=tuple, metadata={"doc": "Individual tax lines."}
+    )
+    donations: tuple[tuple[str, Money], ...] = field(
+        default_factory=tuple, metadata={"doc": "Charity donations in the order."}
+    )
+    payment_method: str | None = field(default=None, metadata={"doc": "Payment method."})
+    email: str | None = field(default=None, metadata={"doc": "Account e-mail."})
+    country: str | None = field(default=None, metadata={"doc": "Billing country code."})
+    url: str | None = field(default=None, metadata={"doc": "URL of the order page."})
+
+    @property
+    def order_number(self) -> str:
+        """The order number shown on the site (the item's key)."""
+        return self.key
+
+    @classmethod
+    def from_payload(
+        cls,
+        payload: Mapping[str, Any],
+        *,
+        items: Iterable[Mapping[str, Any]] | None = None,
+    ) -> Order | None:
+        """Build an order from a commercetools order object.
+
+        Args:
+            payload: The order (or the ``cart`` of an order page).
+            items: Line items to use instead of ``payload["lineItems"]``, when
+                the page supplies them separately.
+
+        Returns:
+            The order, or ``None`` when it has no order number.
+        """
+        number = _opt_str(payload.get("orderNumber"))
+        if not number:
+            return None
+
+        order_id = _opt_str(payload.get("id"))
+        lines = list(items if items is not None else payload.get("lineItems") or ())
+        entries = [
+            line for line in (OrderItem.from_payload(entry) for entry in lines) if line is not None
+        ]
+
+        taxed = payload.get("taxedPrice")
+        taxed = taxed if isinstance(taxed, Mapping) else {}
+        total_price = Money.from_payload(payload.get("totalPrice"))
+        gross = Money.from_payload(taxed.get("totalGross"))
+        total = gross if gross else total_price
+        currency = (total or total_price or Money()).currency
+        method = _opt_str(payload.get("paymentMethod"))
+
+        title = entries[0].title if entries else None
+        return cls(
+            key=number,
+            title=title or f"Order #{number}",
+            order_id=order_id,
+            status=_opt_str(payload.get("orderState")),
+            payment_status=_opt_str(payload.get("paymentState")),
+            created_at=parse_datetime(payload.get("createdAt")),
+            total=total,
+            subtotal=total_price,
+            tax_total=Money.from_payload(taxed.get("totalTax")),
+            currency=currency,
+            items=tuple(entries),
+            taxes=_tax_lines(taxed),
+            donations=tuple(_money_list(payload.get("customLineItems"))),
+            payment_method=method,
+            email=_opt_str(payload.get("customerEmail")),
+            country=_opt_str(payload.get("country")),
+            url=f"{BASE_URL}/home/purchases/{order_id}" if order_id else None,
+            raw=payload,
+        )
+
+    def to_dict(self, *, include_raw: bool = False) -> dict[str, Any]:
+        """Return the order as a JSON-serialisable dictionary."""
+        data = Product.to_dict(self, include_raw=include_raw)
+        data["order_number"] = self.order_number
+        data["items"] = [entry.to_dict(include_raw=include_raw) for entry in self.items]
+        data["taxes"] = [{"name": name, "amount": money.to_dict()} for name, money in self.taxes]
+        data["donations"] = [
+            {"name": name, "amount": money.to_dict()} for name, money in self.donations
+        ]
+        return data
+
+    def __repr__(self) -> str:
+        when = self.created_at.strftime("%Y-%m-%d") if self.created_at else "unknown date"
+        return f"Order({self.key!r}, {when}, {self.total})"
+
+
+def _order_recency(order: Order) -> float:
+    """Return an order's age as a sortable timestamp."""
+    return order.created_at.timestamp() if order.created_at else 0.0
+
+
+#: Sort keys used by :meth:`OrderHistory.from_orders`.
+_ORDER_SORT_KEYS: dict[OrderSort, Callable[[Order], Any]] = {
+    OrderSort.NEWEST: _order_recency,
+    OrderSort.OLDEST: _order_recency,
+    OrderSort.TOTAL: lambda order: float(order.total or 0.0),
+    OrderSort.STATUS: lambda order: (order.status or "").casefold(),
+    OrderSort.NUMBER: lambda order: order.key,
+}
+
+
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
+class OrderHistory(Mapping[str, Order]):
+    """The signed-in account's order history.
+
+    A mapping of order number to :class:`Order`, with the page metadata kept
+    alongside::
+
+        history = HumbleBundleClient(auth=auth).orders()
+        history.total                 # number of orders
+        history.titles                # {order number: summary}
+        history.next_page()           # the following page, if any
+
+    Attributes:
+        orders: Mapping of order number to :class:`Order`.
+        page: Page number, starting at 1.
+        pages: Number of available pages.
+        total: Number of orders on the account.
+        sort: How the orders are ordered in this object.
+        url: URL of the order history page.
+        raw: Untouched listing block.
+    """
+
+    orders: ProductCollection[Order] = field(
+        default_factory=ProductCollection, metadata={"doc": "Order number to Order mapping."}
+    )
+    page: int = field(default=1, metadata={"doc": "Page number, starting at 1."})
+    pages: int = field(default=0, metadata={"doc": "Number of available pages."})
+    total: int = field(default=0, metadata={"doc": "Number of orders."})
+    sort: str | None = field(default=None, metadata={"doc": "How the orders are ordered."})
+    url: str | None = field(default=None, metadata={"doc": "URL of the order history page."})
+    raw: Mapping[str, Any] = field(
+        default_factory=dict, repr=False, compare=False, metadata={"doc": "Source object."}
+    )
+    _client: Any = field(
+        default=None,
+        repr=False,
+        compare=False,
+        metadata={"doc": "Client used to fetch adjacent pages."},
+    )
+
+    def __getitem__(self, key: str) -> Order:
+        return self.orders[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.orders)
+
+    def __len__(self) -> int:
+        return len(self.orders)
+
+    def __repr__(self) -> str:
+        return f"OrderHistory(page {self.page}/{self.pages or 1}, {self.total} orders)"
+
+    @property
+    def first(self) -> Order | None:
+        """Return the first order, or ``None`` when there are none."""
+        return self.orders.first
+
+    @property
+    def titles(self) -> dict[str, str]:
+        """Return an ``order number -> summary`` mapping."""
+        return self.orders.titles
+
+    @property
+    def has_next(self) -> bool:
+        """Whether a later page exists."""
+        return self.page < self.pages
+
+    @property
+    def has_previous(self) -> bool:
+        """Whether an earlier page exists."""
+        return self.page > 1
+
+    def next_page(self) -> OrderHistory:
+        """Fetch the following page of the order history.
+
+        Returns:
+            The next :class:`OrderHistory`.
+
+        Raises:
+            ValueError: When this is the last page.
+        """
+        if not self.has_next:
+            raise ValueError(f"page {self.page} is the last page of the order history")
+        if self._client is None:
+            raise ValueError("this order history was built without a client")
+        return self._client.orders(page=self.page + 1, sort=self.sort)
+
+    def previous_page(self) -> OrderHistory:
+        """Fetch the previous page of the order history.
+
+        Returns:
+            The previous :class:`OrderHistory`.
+
+        Raises:
+            ValueError: When this is the first page.
+        """
+        if not self.has_previous:
+            raise ValueError(f"page {self.page} is the first page of the order history")
+        if self._client is None:
+            raise ValueError("this order history was built without a client")
+        return self._client.orders(page=self.page - 1, sort=self.sort)
+
+    def to_dict(self, *, include_raw: bool = False) -> dict[str, Any]:
+        """Return the history as a JSON-serialisable dictionary."""
+        data: dict[str, Any] = {
+            "page": self.page,
+            "pages": self.pages,
+            "total": self.total,
+            "sort": self.sort,
+            "orders": self.orders.to_dict(include_raw=include_raw),
+        }
+        if include_raw and self.raw:
+            data["raw"] = _jsonable(self.raw)
+        return data
+
+    @classmethod
+    def from_orders(
+        cls,
+        orders: Iterable[Order],
+        *,
+        sort: OrderSort | str | None = None,
+        page: int = 1,
+        pages: int = 0,
+        total: int | None = None,
+        url: str | None = None,
+        raw: Mapping[str, Any] | None = None,
+        client: Any = None,
+    ) -> OrderHistory:
+        """Build a history from parsed orders, applying the requested order."""
+        chosen = OrderSort.coerce(sort)
+        entries = list(orders)
+        entries.sort(key=_ORDER_SORT_KEYS[chosen], reverse=chosen is not OrderSort.OLDEST)
+
+        return cls(
+            orders=ProductCollection({entry.key: entry for entry in entries}),
+            page=page,
+            pages=pages,
+            total=total if total is not None else len(entries),
+            sort=chosen.value,
+            url=url,
+            raw=raw or {},
+            _client=client,
+        )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
+class Account(Product):
+    """The signed-in account's profile.
+
+    Attributes:
+        email: Account e-mail address.
+        email_verified: Whether the address has been verified.
+        created_at: When the identity was created.
+        country: Country detected at sign-up, when published.
+        steam_account_id: Linked Steam id, when published.
+        newsletter: Whether the newsletter opt-in has been marked.
+        registration_method: How the account signed up (e.g. ``"oidc"``).
+        wallet: Wallet balance, when it was requested alongside the profile.
+        url: URL of the account settings page.
+    """
+
+    email: str | None = field(default=None, metadata={"doc": "Account e-mail address."})
+    email_verified: bool | None = field(
+        default=None, metadata={"doc": "Whether the address is verified."}
+    )
+    created_at: datetime | None = field(default=None, metadata={"doc": "Identity creation time."})
+    country: str | None = field(default=None, metadata={"doc": "Detected country code."})
+    steam_account_id: str | None = field(default=None, metadata={"doc": "Linked Steam id."})
+    newsletter: bool | None = field(
+        default=None, metadata={"doc": "Whether the newsletter opt-in is marked."}
+    )
+    registration_method: str | None = field(
+        default=None, metadata={"doc": "How the account signed up."}
+    )
+    wallet: Wallet | None = field(default=None, repr=False, metadata={"doc": "Wallet balance."})
+    url: str | None = field(default=None, metadata={"doc": "Account settings URL."})
+
+    @classmethod
+    def from_payload(
+        cls,
+        payload: Mapping[str, Any],
+        *,
+        wallet: Wallet | None = None,
+        url: str | None = None,
+    ) -> Account:
+        """Build an account from the identity object an account page publishes.
+
+        Args:
+            payload: The identity object.
+            wallet: Wallet balance to attach, when it was fetched.
+            url: URL of the account page.
+
+        Returns:
+            The parsed account.
+        """
+        metadata = payload.get("metadata")
+        metadata = metadata if isinstance(metadata, Mapping) else {}
+        location = metadata.get("registered_location")
+        location = location if isinstance(location, Mapping) else {}
+        email = _opt_str(payload.get("email"))
+
+        return cls(
+            key=_opt_str(payload.get("id")) or email or "account",
+            title=email,
+            email=email,
+            email_verified=_opt_bool(payload.get("emailVerified")),
+            created_at=parse_datetime(payload.get("createdAt")),
+            country=_opt_str(location.get("country_code")),
+            steam_account_id=_opt_str(metadata.get("steam_account_id")),
+            newsletter=_opt_bool(metadata.get("newsletter_optin_shown")),
+            registration_method=_opt_str(metadata.get("registration_method")),
+            wallet=wallet,
+            url=url or f"{BASE_URL}/user/settings",
+            raw=payload,
+        )
+
+    def to_dict(self, *, include_raw: bool = False) -> dict[str, Any]:
+        """Return the account as a JSON-serialisable dictionary."""
+        data = Product.to_dict(self, include_raw=include_raw)
+        data["wallet"] = self.wallet.to_dict(include_raw=include_raw) if self.wallet else None
+        return data
+
+    def __repr__(self) -> str:
+        return f"Account({self.email or self.key!r})"
+
+
 def describe_models() -> dict[str, Any]:
     """Describe the public models as a JSON-serialisable dictionary.
 
@@ -1985,12 +3525,21 @@ def describe_models() -> dict[str, Any]:
     return {
         "categories": [member.value for member in Category],
         "store_sorts": [member.value for member in StoreSort],
+        "library_sorts": [member.value for member in LibrarySort],
+        "order_sorts": [member.value for member in OrderSort],
         "models": {
+            "Account": describe(Account),
             "Bundle": describe(Bundle),
             "BundleItem": describe(BundleItem),
             "ChoiceGame": describe(ChoiceGame),
             "CriticReview": describe(CriticReview),
+            "DownloadFile": describe(DownloadFile),
+            "DownloadManifest": describe(DownloadManifest),
             "HumbleChoice": describe(HumbleChoice),
+            "Library": describe(Library),
+            "LibraryDownload": describe(LibraryDownload),
+            "LibraryItem": describe(LibraryItem),
+            "LibraryKey": describe(LibraryKey),
             "Money": {
                 "description": (Money.__doc__ or "").strip().splitlines()[0],
                 "fields": {
@@ -2001,6 +3550,9 @@ def describe_models() -> dict[str, Any]:
                     },
                 },
             },
+            "Order": describe(Order),
+            "OrderHistory": describe(OrderHistory),
+            "OrderItem": describe(OrderItem),
             "Store": describe(Store),
             "StoreDistribution": describe(StoreDistribution),
             "StoreEdition": describe(StoreEdition),
@@ -2011,5 +3563,6 @@ def describe_models() -> dict[str, Any]:
             "StoreSearch": describe(StoreSearch),
             "StoreSection": describe(StoreSection),
             "Tier": describe(Tier),
+            "Wallet": describe(Wallet),
         },
     }

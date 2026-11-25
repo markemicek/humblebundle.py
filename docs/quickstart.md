@@ -190,6 +190,167 @@ with HumbleBundleClient() as client:   # closes the session when done
     print(client.choices().games.keys())
 ```
 
+## Authentication
+
+Public data needs no sign-in. Account pages do, and there are two ways in — pick
+whichever suits the trust level of the process.
+
+**Cookie (recommended).** Sign in to humblebundle.com in your browser, copy the
+session cookie (DevTools → Application → Cookies), and hand it over. No password
+ever enters your application. The cookie is named `ory_session_<project-slug>` —
+olook for the name in DevTools, and paste the whole `name=value` line when you can.
+
+```python
+from humblebundle import CookieAuthenticator, HumbleBundleClient, SessionManager
+
+client = HumbleBundleClient(
+    auth=SessionManager(CookieAuthenticator.from_header(cookie_value))
+)
+print(client.auth_status())
+```
+
+**Password.** Fine for a local script you own. The password is used for one
+handshake and is not stored.
+
+```python
+from humblebundle import HumbleBundleClient
+
+client = HumbleBundleClient.authenticated("me@example.com", "...")
+print(client.auth_status())
+```
+
+If the account has 2FA, pass a callable that returns the current code. The same
+callable answers a TOTP code, a backup code, or an e-mailed code:
+
+```python
+client = HumbleBundleClient.authenticated(
+    "me@example.com", "...", totp=lambda: input("code: ").strip()
+)
+```
+
+For library use — a bot, a service, anything running unattended — sign in with
+`KratosAuthenticator` (password, plus `totp=` if the account has 2FA) or wrap a
+cookie the end user supplied in `CookieAuthenticator`:
+
+```python
+from humblebundle import CookieAuthenticator, HumbleBundleClient, SessionManager
+
+client = HumbleBundleClient(auth=SessionManager(CookieAuthenticator("ory_session_...=...")))
+```
+
+Accounts created through a third-party button have no password, so a password
+sign-in for them raises `ProviderSignInRequiredError`; use the cookie route.
+
+A session lives for the life of the process unless you ask for more. Pass
+`keep_alive=True` to keep it signed in for as long as the process runs:
+
+```python
+auth = SessionManager(KratosAuthenticator(email="me@example.com", password="..."), keep_alive=True)
+```
+
+Either way, `auth_status()` returns a secret-free `AuthStatus`, and a session
+that the site has revoked is renewed once before
+`SessionExpiredError` is raised:
+
+```python
+from humblebundle import AuthenticationError
+
+status = client.auth_status()
+if not status.valid and not status.expired:
+    print("no session configured")
+
+try:
+    client.auth_status()
+except AuthenticationError as exc:      # one catch-all for the whole family
+    print("sign-in problem:", exc)
+```
+
+For a long-running service that serves several accounts, give each one its own
+manager and key, and a store that persists:
+
+```python
+from humblebundle import KratosAuthenticator, SessionManager
+
+manager = SessionManager(
+    KratosAuthenticator(email=account.email, password=account.password),
+    key=account.email,
+    store=my_redis_store,     # anything with load/save/delete
+)
+```
+
+## Read your wallet, library and orders
+
+Once the client has a session, the account is data like anything else:
+
+```python
+client = HumbleBundleClient(auth=auth)
+
+wallet = client.wallet()
+print(wallet.balance)                 # 12.34 USD
+
+me = client.account()
+print(me.email, me.country, me.created_at)
+
+page = client.library(query="soundtrack", sort="a-to-z", per_page=100)
+print(page.total, "items,", page.pages, "pages")
+for item in page.values():
+    print(item.key, item.title, item.platforms)
+```
+
+An item is either a key, a set of files, both, or a link to somewhere else:
+
+```python
+item = client.library_item("Project Winter Soundtrack")
+
+if item.has_keys:
+    for key in item.redeemable_keys():
+        print(key.key_type, key.reveal())      # key.reveal() is the only way out
+
+if item.has_downloads:
+    for group in item.downloads:
+        print(group.platform, group.title, len(group.files), group.total_bytes)
+```
+
+`download_manifest()` turns those files into signed URLs. It writes nothing —
+you decide what to do with them:
+
+```python
+import pathlib
+
+manifest = client.download_manifest(item, platform="audio")
+print(manifest.expires_at)
+
+target = pathlib.Path("music")
+target.mkdir(exist_ok=True)
+
+for entry in manifest.files:
+    with client.session.get(entry.url, stream=True) as response:
+        response.raise_for_status()
+        with (target / entry.filename).open("wb") as handle:
+            for chunk in response.iter_content(1 << 16):
+                handle.write(chunk)
+```
+
+The URLs expire, so fetch them when you need them rather than caching the
+manifest. `entry.md5` and `entry.sha1` are there if you want to verify what you
+wrote.
+
+Orders work the same way, page by page:
+
+```python
+history = client.orders(sort="total")
+print(history.page, "of", history.pages, "-", history.total, "orders")
+
+order = client.order("TEST000000000000")
+print(order.created_at, order.total, order.status)
+for line in order.items:
+    print(line.quantity, line.title, line.total_price)
+print(order.tax_total, order.donations)     # charity and gratuity splits
+```
+
+Every account call raises `AuthenticationError` when the client has no session,
+so a signed-out client tells you to sign in rather than reporting a broken page.
+
 ## Async
 
 ```python
@@ -207,19 +368,65 @@ async def main() -> None:
         product = await client.store_product("cult-of-the-lamb")
         print(len(results), product.title)
 
+        # Every account method has an async twin.
+        wallet = await client.wallet()
+        page = await client.library(per_page=500)
+        history = await client.orders()
+        print(wallet.balance, len(page), len(history))
+
 
 asyncio.run(main())
 ```
 
 ## Command line
 
+Every command is a **noun** and a **verb**: `bundles list`, `store show`,
+`library download`. Run the noun on its own to see the verbs it has.
+
 ```bash
-humblebundle bundles games --limit 5
-humblebundle items survival-fittest --fields key,title,msrp
-humblebundle choices --json
-humblebundle store --section featured-deals
-humblebundle store-search witcher --sort top-discounts
+humblebundle bundles list games --limit 5
+humblebundle bundles items survival-fittest --fields key,title,msrp
+humblebundle choices list --json
+humblebundle store list --section featured-deals
+humblebundle store search witcher --sort top-discounts
 humblebundle schema > models.json
+```
+
+Account pages, without typing a secret into `argv`:
+
+```bash
+humblebundle auth login --email me@example.com --password-stdin
+humblebundle auth login --email me@example.com --password-stdin --keep-alive
+humblebundle auth login --cookie-stdin --export
+humblebundle auth status --json
+humblebundle auth logout
+```
+
+Account data (or run `humblebundle session` once and type these at its prompt):
+
+```bash
+humblebundle account
+humblebundle wallet
+humblebundle library list --query soundtrack --sort a-z
+humblebundle library show "Project Winter Soundtrack"
+humblebundle library show "Project Winter Soundtrack" --reveal
+humblebundle library download "Project Winter Soundtrack" --to ./music --file flac
+humblebundle orders list --sort total
+humblebundle orders show TEST000000000000
+```
+
+Keys print as `***` until you pass `--reveal`, and `--json` never leaks them.
+`library download` lists the signed URLs unless you give it `--to DIR`.
+
+`humblebundle session` signs in once and keeps the CLI open, which is the
+nicer way to browse a library of several hundred items:
+
+```bash
+humblebundle session --email me@example.com --password-stdin
+# humbleprompt> library list --per-page 500
+# humbleprompt> library download "Project Winter Soundtrack" --to ./music
+# humbleprompt> orders show TEST000000000000
+# humbleprompt> quit
 ```
 
 Next: [API reference](api.md) · [CLI reference](cli.md) · [Architecture](architecture.md)

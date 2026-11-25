@@ -163,6 +163,45 @@ class HttpClient:
         fields = [(str(name), str(value)) for name, value in pairs]
         return self._request("POST", path_or_url, files=fields, headers=headers)
 
+    def post_body(
+        self,
+        path_or_url: str,
+        body: str,
+        *,
+        content_type: str = "text/plain;charset=UTF-8",
+        headers: Mapping[str, str] | None = None,
+    ) -> str:
+        """Send a raw body POST and return the response body as text.
+
+        The account pages talk to Next.js server actions whose arguments are a
+        JSON array sent as ``text/plain``. Like :meth:`post_text` this uses
+        :mod:`http.client`, because Cloudflare answers the ``urllib3`` TLS
+        fingerprint with HTTP 403, and it adds the session cookies from the
+        underlying :class:`requests.Session` so account actions authenticate.
+
+        Args:
+            path_or_url: Absolute URL or a site-relative path such as
+                ``"home/library"``.
+            body: The exact request body.
+            content_type: ``Content-Type`` header for the body.
+            headers: Extra request headers (for example ``next-action``).
+
+        Returns:
+            The response body.
+
+        Raises:
+            RateLimitError: If humblebundle.com keeps answering with HTTP 429.
+            FetchError: For connection errors, timeouts and other failed
+                responses.
+        """
+        return self._request(
+            "POST",
+            path_or_url,
+            payload=body.encode("utf-8"),
+            content_type=content_type,
+            headers=headers,
+        )
+
     def set_cookie(
         self,
         name: str,
@@ -188,6 +227,8 @@ class HttpClient:
         path_or_url: str,
         *,
         files: Iterable[tuple[str, str]] | None = None,
+        payload: bytes | None = None,
+        content_type: str | None = None,
         headers: Mapping[str, str] | None = None,
     ) -> str:
         """Perform a request with retries and map failures to library errors."""
@@ -196,7 +237,14 @@ class HttpClient:
 
         for attempt in range(self.retries + 1):
             try:
-                if method == "POST":
+                if method == "POST" and payload is not None:
+                    status, retry_after, text = self._post_raw(
+                        url,
+                        payload,
+                        content_type or "text/plain;charset=UTF-8",
+                        headers or {},
+                    )
+                elif method == "POST":
                     status, retry_after, text = self._post_multipart(
                         url, files or (), headers or {}
                     )
@@ -271,12 +319,36 @@ class HttpClient:
             )
         chunks.append(f"--{boundary}--\r\n")
         body = "".join(chunks).encode("utf-8")
+        return self._post_raw(url, body, f"multipart/form-data; boundary={boundary}", headers)
+
+    def _post_raw(
+        self,
+        url: str,
+        body: bytes,
+        content_type: str,
+        headers: Mapping[str, str],
+    ) -> tuple[int, str | None, str]:
+        """POST ``body`` with :mod:`http.client` and return status, retry hint and text.
+
+        Cloudflare answers HTTP 403 to the ``requests``/``urllib3`` TLS
+        fingerprint on the Next.js server-action endpoint, so every action POST
+        goes through the standard library client. The session cookies are copied
+        from the :class:`requests.Session` because this path bypasses it.
+        """
+        parts = urlsplit(url)
+        path = parts.path or "/"
+        if parts.query:
+            path = f"{path}?{parts.query}"
 
         request_headers = {
             "User-Agent": self._session.headers.get("User-Agent", DEFAULT_USER_AGENT),
-            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "Content-Type": content_type,
+            "Content-Length": str(len(body)),
             **headers,
         }
+        cookie_header = self._cookie_header()
+        if cookie_header:
+            request_headers.setdefault("Cookie", cookie_header)
 
         connection_class = (
             http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
@@ -292,6 +364,14 @@ class HttpClient:
             )
         finally:
             connection.close()
+
+    def _cookie_header(self) -> str:
+        """Return the session cookies as a ``Cookie`` header value."""
+        try:
+            pairs = list(self._session.cookies.items())
+        except (AttributeError, TypeError):  # pragma: no cover - defensive
+            return ""
+        return "; ".join(f"{name}={value}" for name, value in pairs)
 
     def _retry_delay(self, retry_after: str | None, attempt: int) -> float:
         """Return the delay before retrying, honouring ``Retry-After``."""

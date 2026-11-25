@@ -19,12 +19,25 @@ from humblebundle import (
     Category, StoreSort,
     Store, StoreSearch, StoreProduct, StoreProductDetail, StoreSection,
     StorePromotion, StoreDistribution, StoreEdition, StoreLink, CriticReview,
+    # account (needs a signed-in session)
+    Wallet, Account, Library, LibraryItem, LibraryKey, LibraryDownload,
+    DownloadFile, DownloadManifest, OrderHistory, Order, OrderItem,
+    LibrarySort, OrderSort,
     HumbleBundleError, FetchError, RateLimitError, PageDataError,
     BundleNotFoundError, StoreProductNotFoundError, AgeVerificationError,
-    AuthenticationError,
+    LibraryItemNotFoundError, OrderNotFoundError, WishlistUnavailableError,
+    AuthenticationError, InvalidCredentialsError, SecondFactorRequiredError,
+    SessionExpiredError, AccountLockedError, ProviderSignInRequiredError,
+    # authentication
+    SessionManager, SessionStore, MemorySessionStore, Authenticator,
+    KratosAuthenticator, CookieAuthenticator, Credentials,
+    AuthSession, AuthStatus, AuthMethod, Cookie, Secret,
+    AUTH_BASE_URL, COOKIE_DOMAIN, ORY_SESSION_COOKIE,
     configure_logging, silence, describe_models,
     bundles, bundle, items, choices,            # module-level convenience functions
     store, store_product, store_search,
+    wallet, account, library, library_item,     # account convenience functions
+    download_manifest, orders, order, wishlist,
 )
 ```
 
@@ -47,6 +60,29 @@ results = client.store_search("witcher", page=1, per_page=25,
                               sort="top-discounts", genres=["rpg"])
 ```
 
+Account data needs a session (see [Authentication](#authentication-optional)):
+
+```python
+client = HumbleBundleClient.authenticated("me@example.com", "...")
+
+wallet  = client.wallet()          # Wallet(balance=Money(12.34, "USD"))
+account = client.account()         # Account(email=..., country=..., wallet=...)
+
+lib   = client.library(page=1, per_page=100, sort="a-to-z", query="soundtrack")
+# Library: Mapping[str, LibraryItem], .total, .pages, .titles, .next_page()
+item  = client.library_item("01234567-0000-4000-8000-000000000000")
+# LibraryItem: .product_keys, .downloads, .files, .has_keys, .has_downloads, .is_bundle
+
+manifest = client.download_manifest(item)     # DownloadManifest: signed URLs, NO I/O
+for f in manifest.files:
+    print(f.filename, f.size, f.url, f.torrent_url)
+
+history = client.orders(sort="total")         # OrderHistory: .total, .pages, .next_page()
+detail  = client.order("TEST000000000000")    # Order: .items, .total, .taxes, .donations
+
+client.wishlist()   # always raises WishlistUnavailableError (site-wide outage)
+```
+
 All calls are synchronous. Wrap with
 `AsyncHumbleBundleClient` for `asyncio`. All raise subclasses of
 `HumbleBundleError`; no function returns `None` on failure.
@@ -60,6 +96,8 @@ HumbleBundleClient(
     base_url: str = "https://www.humblebundle.com",
     age_gate_birthdate: str | None = "1990-01-01",
     store_search_action: str | None = None,
+    actions: Mapping[str, str] | None = None,
+    auth: SessionManager | None = None,
 )
 
 client.bundles(categories: Category | str | Iterable[Category | str] | None = None)
@@ -76,8 +114,21 @@ client.store_search(
     platforms: Iterable[str] | str | None = None,
     delivery_methods: Iterable[str] | str | None = None,
 ) -> StoreSearch
-client.login(username, password, *, authy_token=None, recaptcha_challenge=None,
-             recaptcha_response=None) -> None
+client.wallet() -> Wallet
+client.account() -> Account
+client.library(
+    *, page: int = 1, per_page: int = 100, sort: LibrarySort | str | None = None,
+    query: str = "", hide_revealed: bool = False, hide_expired: bool = False,
+) -> Library
+client.library_item(item_or_id: LibraryItem | str) -> LibraryItem
+client.download_manifest(
+    item_or_id: LibraryItem | str, *,
+    download_key: str | None = None, platform: str | None = None,
+) -> DownloadManifest
+client.orders(sort: OrderSort | str | None = None, *, page: int = 1) -> OrderHistory
+client.order(order_number_or_id: str) -> Order
+client.wishlist() -> NoReturn          # raises WishlistUnavailableError
+client.auth_status() -> AuthStatus
 client.close() -> None          # also via `with HumbleBundleClient() as client:`
 ```
 
@@ -85,7 +136,10 @@ client.close() -> None          # also via `with HumbleBundleClient() as client:
 `"all"`. Unknown values raise `ValueError`.
 
 `slug_or_url`: `"survival-fittest"`, `"/games/survival-fittest"`,
-`"books/some-bundle"`, or a full URL.
+`"books/some-bundle"`, or a full URL. A bundle's `key` (e.g.
+`"survivalfittest_bundle"`) and its `title` are also accepted: a miss is
+resolved against the live bundle feeds, because `key` is what `bundles()`
+returns as the mapping key and `slug` is what fetches.
 
 `store(path_or_url)`: `"store"` (landing page), `"store/page/summer-sale"`,
 `"store/promo/<slug>"`, a bare product slug, or a full URL. An empty path
@@ -104,6 +158,122 @@ pass `birthdate="YYYY-MM-DD"` per call, or construct the client with
 The Next.js server-action id used by the search endpoint changes with every
 deployment; it is discovered from the site's JavaScript chunks on first use,
 cached per client, and can be overridden with `store_search_action=...`.
+
+## Authentication (optional)
+
+Public data needs no sign-in. Account pages do. Humble Bundle signs in through
+an Ory (Kratos) deployment at `AUTH_BASE_URL` (`https://auth.humblebundle.com`);
+only the headless `api` flow works from a script. Three seams:
+
+* `Authenticator` — *how* to sign in. `KratosAuthenticator(email, password,
+  *, totp=callable)` or `CookieAuthenticator(cookie_value)`.
+* `SessionStore` — *where* the session lives. `MemorySessionStore` ships;
+  implement `load(key)`, `save(session, *, key)`, `delete(key)` for persistence.
+* `SessionManager(authenticator, *, store=None, key="default", refresh_skew=60.0)`
+  — *when* to renew.
+
+```python
+from humblebundle import (
+    CookieAuthenticator, HumbleBundleClient, KratosAuthenticator, SessionManager,
+)
+
+# zero-password: a cookie copied from a signed-in browser
+client = HumbleBundleClient(
+    auth=SessionManager(CookieAuthenticator.from_header("ory_session_...=abc123"))
+)
+
+# or a password, used for one handshake and never stored
+client = HumbleBundleClient.authenticated("me@example.com", "...", totp=None)
+# keep_alive=True renews the session in the background for the life of the client;
+# client.close() / the context manager stops it. Omit auth= to stay signed out.
+
+client.auth_status()        # AuthStatus: valid, expired, method, email, identity_id,
+                            #             expires_at, assurance (secret-free)
+client.auth                # the SessionManager, or None
+client.auth.logout()       # revoke server-side and forget, -> bool
+client.auth.invalidate()   # forget locally; next call signs in again
+```
+
+`KratosAuthenticator` / `CookieAuthenticator` are constructed keyword-friendly:
+`KratosAuthenticator(credentials=None, *, email=None, password=None, totp=None,
+timeout=30.0, base_url=AUTH_BASE_URL, session=None)` and
+`CookieAuthenticator(cookie, *, cookie_name=None, timeout=30.0,
+base_url=AUTH_BASE_URL, session=None)` (plus
+`CookieAuthenticator.from_header(header)`).
+
+**The session cookie's name is load-bearing.** Ory Network names it
+`ory_session_<project-slug>` (`ory_session_stoiccohens510ht9xek` for Humble
+Bundle); self-hosted Ory uses `ory_kratos_session`. A valid token presented under
+the wrong name answers `401`, so a pasted `name=value` is used verbatim, a bare
+token is tried against `_ory.SESSION_COOKIE_NAMES`, and `cookie_name=` pins one.
+Pasting the whole `name=value` line from DevTools is the reliable form.
+
+`totp` is a callable returning the current code from whichever second factor the
+account uses: TOTP (`totp_code`), a backup code (`lookup_secret`), or an
+e-mailed/SMS code (`code`). WebAuthn (a security key) cannot be scripted.
+
+## Third-party sign-in is not implemented
+
+`humblebundle.com` offers a third-party (Google) button on its login page, and it
+is deliberately **not** supported by this package: Ory binds the OIDC round-trip
+to continuity cookies (`csrf_token_<hash>`, `__Host-ory_kratos_browser_<hash>`)
+that it sets only on its `browser` flow, so a provider URL taken from an `api`
+flow dies at the callback with `no resumable session found`. There is no
+`SocialAuthenticator`, no `IdentityProvider`, no `SocialLogin`, and no
+Playwright/browser dependency.
+
+The supported path for such an account: sign in through the website in your own
+browser and hand the session cookie to `CookieAuthenticator` (library) or
+`humblebundle auth login --cookie-stdin` (CLI). A cookie produced by such a
+sign-in can be tagged with `method=AuthMethod.OIDC, provider="Google"`; those
+fields are metadata only.
+
+```bash
+humblebundle auth login --email me@example.com --password-stdin
+humblebundle auth login --email me@example.com --password-stdin --keep-alive
+humblebundle auth login --cookie-stdin --export
+humblebundle auth status --cookie-stdin -o json
+humblebundle auth logout --cookie-stdin
+```
+
+`--keep-alive` re-establishes the session in the background just before it
+expires, for as long as the command runs — `SessionManager(..., keep_alive=True)`
+is the library equivalent. Ory's `PATCH /self-service/session` extension route is
+absent on this deployment (`404`), so `_refresh.py` tries it once and then
+remembers the refusal; a renewal is a fresh sign-in.
+
+A service serving other people's accounts should use `KratosAuthenticator`
+(password + any coded second factor) or wrap a cookie the end user supplies in
+`CookieAuthenticator` — both are headless.
+
+Accounts created through a third-party button have no password:
+`KratosAuthenticator` raises `ProviderSignInRequiredError` for them, and the
+message says to use a cookie.
+
+`SessionManager` methods: `ensure_valid(*, force=False) -> AuthSession`,
+`session() -> requests.Session`, `apply(session)`, `invalidate()`,
+`logout() -> bool`, `status() -> AuthStatus`, `close()`, context manager.
+Thread-safe (`RLock`); use one manager (and one `key`) per account.
+
+**Secrets.** `Secret` wraps a password, cookie value, session token or
+redeemable key. `repr`, `str` and `format` all render `***`; the value is only
+available via `.reveal()`. Equality is constant-time. `AuthSession.to_dict()`
+and `Cookie.to_dict()` redact unless `include_secrets=True`. Never print a
+revealed secret, never put one in an exception message, never accept one as a
+CLI argument.
+
+`AuthSession` fields: `identity_id`, `email`, `expires_at`, `issued_at`,
+`method` (`AuthMethod.PASSWORD`/`COOKIE`/`DEVICE`), `assurance`, `cookies`
+(`tuple[Cookie, ...]`), `token` (`Secret | None`). Also `bool(session)`,
+`is_expired(*, skew=30.0, now=None)`, `apply_to(requests.Session)`,
+`to_requests_session()`, `to_dict(include_secrets=False)`.
+`Cookie` fields: `name`, `value` (`Secret`), `domain`, `path`, `secure`,
+`expires`.
+`Credentials.of(email, password, *, totp=None)` validates and coerces.
+
+There is **no third-party OAuth client** on that deployment: every unregistered
+`client_id` answers `invalid_client`, and Humble's first-party id must not be
+borrowed. `AuthMethod.DEVICE` is a placeholder for a flow the site may add.
 
 ## Return types — field reference
 
@@ -258,6 +428,103 @@ the edge), `to_dict(include_raw=False)` → `{"query", "page", "pages", "total",
 `"a-z"`, `"new"`, ...) and `None`; `.request_value` is the string sent to the
 site (`""` for relevance, which is omitted from the request).
 
+### Account models
+
+#### `Wallet` (subclass of `Product`)
+
+`balance: Money`, `currency: str|None`, `total_minor: int|None`.
+`float(wallet.balance)` → the amount.
+
+#### `Account` (subclass of `Product`)
+
+`email`, `email_verified: bool|None`, `created_at: datetime|None`,
+`country: str|None`, `steam_account_id: str|None`, `newsletter: bool|None`,
+`registration_method: str|None`, `wallet: Wallet|None`, `url: str|None`, `raw`.
+
+#### `Library` (a `Mapping[str, LibraryItem]`)
+
+`query: str`, `page: int`, `pages: int`, `total: int`, `per_page: int`,
+`sort: str|None`, `entries: ProductCollection[LibraryItem]`, `url`, `raw`.
+Methods/properties: `.first`, `.titles`, `.has_next`, `.has_previous`,
+`.next_page()`, `.previous_page()` (both raise `ValueError` at the edge),
+`.search(query)`, and `to_dict(include_raw=False)` →
+`{"query", "page", "pages", "total", "per_page", "sort", "items"}`.
+
+#### `LibraryItem` (subclass of `Product`)
+
+`key` (the item id), `title`, `subtitle`, `item_type`, `content_type`
+(`"steam"`, `"download_drm_free"`, `"uplay"`, `"external_key"`, `"bundle"`, ...),
+`content_id`, `product_entitlement_id`, `delivery_methods: tuple[str, ...]`,
+`release_date`, `choice_date`, `preorder`, `product_keys: tuple[LibraryKey, ...]`,
+`downloads: tuple[LibraryDownload, ...]`, `library_url`, `raw`.
+
+Extra: `.is_bundle` (the entry *is* a bundle: `content_type == "bundle"`),
+`.has_keys`, `.has_downloads`, `.files` (every `DownloadFile`), `.platforms`,
+`.download(platform=None)`, `.redeemable_keys()`.
+`to_dict()` adds `is_bundle`, `has_keys` and `has_downloads`.
+
+Buying a bundle yields two kinds of entry: the bundle itself, and every product
+it contains as an ordinary item whose `subtitle` names the bundle. So
+`[i for i in library.values() if "Bundle Name" in (i.subtitle or "")]` answers
+"what did that bundle give me" without a second request.
+
+#### `LibraryKey`
+
+`title`, `subtitle`, `key: Secret|None`, `key_type` (the platform, e.g.
+`"steam"`), `redeemable`, `direct_redeem`, `redeemed_at`, `expired`,
+`unavailable_after`, `redemption_url`, `instructions`, `raw`.
+Extra: `.reveal()` → the key string, `.is_redeemed`.
+Key material is a `Secret`: `repr()`, logs and `to_dict()` show `***`.
+
+#### `LibraryDownload`
+
+`key`, `title`, `subproduct`, `platform`, `download_type`,
+`delivery_methods`, `desktop_app_only`, `notes`, `files: tuple[DownloadFile, ...]`,
+plus `.total_bytes`.
+
+#### `DownloadFile`
+
+`name` (format label, e.g. `"ZIP"`, `"PDF"`), `filename`, `size`
+(`"156.9 MB"`), `size_bytes: int|None`, `md5`, `sha1`, `arch`, `uploaded_at`,
+`url` (signed), `torrent_url` (signed), `stream_urls: tuple[str, ...]`.
+
+#### `DownloadManifest`
+
+`item_id`, `title`, `expires_at: datetime|None`,
+`files: tuple[DownloadFile, ...]`, `raw`; `.urls` → `{filename: url}`,
+`.file(name)`; supports `len()`, iteration and `[i]`.
+
+`client.download_manifest(...)` performs **no file I/O**: it returns the signed
+URLs and expects the caller to write them.
+
+#### `OrderHistory` (a `Mapping[str, Order]`)
+
+Keyed by order number. `page`, `pages`, `total`, `sort`, `orders`, `url`, `raw`;
+`.first`, `.titles`, `.has_next`, `.has_previous`, `.next_page()`,
+`.previous_page()`, `to_dict(include_raw=False)`.
+
+#### `Order` (subclass of `Product`)
+
+`order_number` (= `key`), `order_id` (UUID its page is keyed by), `status`,
+`payment_status`, `created_at`, `currency`, `total: Money|None` (charged, tax
+included), `subtotal`, `tax_total`, `taxes: tuple[tuple[str, Money], ...]`,
+`donations: tuple[tuple[str, Money], ...]`, `items: tuple[OrderItem, ...]`,
+`payment_method`, `email`, `country`, `url`, `raw`.
+
+#### `OrderItem` (subclass of `Product`)
+
+`quantity`, `price: Money|None` (unit), `total_price: Money|None` (line),
+`product_slug`, `product_id`, `category`, `store_url`, `raw`.
+
+#### `LibrarySort` / `OrderSort` (a `str` enum)
+
+`LibrarySort`: `MOST_RECENT = "mostRecent"`, `TITLE_A_TO_Z = "aToZ"`,
+`TITLE_Z_TO_A = "zToA"`.
+`OrderSort`: `NEWEST = "newest"`, `OLDEST = "oldest"`, `TOTAL`, `STATUS`,
+`NUMBER`.
+Both have `.coerce(value)` accepting the enum, its values, aliases (`"a-z"`,
+`"title"`, `"date"`, `"price"`, `"order-number"`, ...) and `None`.
+
 ## JSON
 
 `product.to_dict()` is JSON-serialisable: `Money` → `{"amount", "currency"}`,
@@ -268,25 +535,109 @@ site (`""` for relevance, which is omitted from the request).
 
 ## CLI
 
+The grammar is `humblebundle NOUN VERB [ARGS]` — POSIX/GNU style, the same shape
+as `gh`, `kubectl` and `docker`. `list` always lists, `show` always opens the
+record you named, and the record is always positional. Nouns with one action
+(`account`, `wallet`, `wishlist`) take no verb. `=` is a default, not a
+requirement: every option in a `[...]` group is optional.
+
 ```
-humblebundle bundles [CATEGORY ...] [--json] [--fields a,b] [--limit N] [--raw]
-humblebundle bundle SLUG [--items] [same output options]
-humblebundle items SLUG [same output options]
-humblebundle choices [--month M] [--year Y] [same output options]
-humblebundle store [PATH] [-s/--section NAME] [same output options]
-humblebundle store-product SLUG [--birthdate YYYY-MM-DD] [same output options]
-humblebundle store-search [QUERY] [--page N] [--per-page N] [--sort ORDER]
+humblebundle bundles list [CATEGORY ...] [output]
+humblebundle bundles show BUNDLE [output]
+humblebundle bundles items BUNDLE [NAME] [output]
+humblebundle choices list [output]
+humblebundle choices show NAME [output]
+humblebundle store list [PATH] [-s/--section NAME] [output]
+humblebundle store search [QUERY] [--page N] [--per-page N] [--sort ORDER]
                           [--genre NAME] [--platform NAME] [--delivery NAME]
-                          [same output options]
+                          [output]
+humblebundle store show PRODUCT [--birthdate YYYY-MM-DD] [output]
+humblebundle library list [--query TEXT] [--sort ORDER] [--page N] [--per-page N]
+                          [--hide-revealed] [--hide-expired]
+                          [--kind all|purchase|bundle] [--from-bundle BUNDLE]
+                          [output]
+humblebundle library show ITEM [--reveal] [--platform NAME] [output]
+humblebundle library download ITEM [-t/--to DIR] [--platform NAME]
+                                   [--download-key KEY] [--file NAME]
+                                   [--torrent] [--overwrite] [output]
+humblebundle orders list [--sort ORDER] [--page N] [output]
+humblebundle orders show ORDER [output]
+humblebundle account [output]
+humblebundle wallet [output]
+humblebundle wishlist
+humblebundle auth login|status|logout [--email EMAIL] [--password-stdin]
+                                      [--totp-stdin] [--cookie-stdin]
+                                      [--export] [--keep-alive] [output]
+humblebundle session --email EMAIL [--password-stdin] [--totp-stdin]
 humblebundle schema [--indent N]
 humblebundle --version | -v/--verbose | --timeout SECONDS
 ```
 
-`--json` prints `{product_key: {...}}` (or the `HumbleChoice`/`Store`/
-`StoreSearch` dict, which keeps page metadata). `--fields` projects the product
-records. Without `--json`, a table is printed. Exit codes: `0` success, `1`
-library error (message on stderr), `2` bad usage. `python -m humblebundle` is
-equivalent.
+`[output]` is `[-o/--output table|json|jsonl|tsv] [--json] [--fields a,b]
+[--limit N] [--raw] [-q/--quiet] [--color auto|always|never] [--no-color]`.
+
+* `bundles list [CATEGORY ...]` lists feeds; the positional is a feed category
+  (`games`, `books`, `software`, `bundles`, `all`) and any other value is an
+  argparse error, so a bundle is never named positionally. `bundles show SLUG`
+  opens the bundle's own record; `bundles items SLUG [NAME]` lists its contents
+  (and narrows to one item when `NAME` is given).
+* `store list [PATH]` browses a page, `-s/--section NAME` keeps one section,
+  `store search [QUERY]` searches, `store show PRODUCT` opens one product.
+  Search options belong to `store search`, so an option can never be silently
+  ignored for being in the wrong place.
+* `library list --kind purchase` keeps individual purchases, `--kind bundle`
+  keeps bundle entries, `--kind all` (the default) keeps everything.
+  `--from-bundle BUNDLE` lists the entries whose `subtitle` names that bundle —
+  that is how you see what a bundle gave you.
+* `library show ITEM` opens one item; add `--reveal` for key material.
+  `library download ITEM [--to DIR]` lists the signed links, and saves them when
+  `--to` is given.
+* `orders list` lists the history; `orders show ORDER` opens one order.
+
+`NAME`/`BUNDLE`/`ITEM` may be a key, a slug, a title, a path or a URL; the CLI
+resolves it and, when it cannot, lists the candidates. `library download --to`
+is the only command that writes to disk: without `--to` it prints the signed
+URLs. Keys are printed as `***` unless `--reveal` is passed, and `-o json`
+never leaks them.
+
+Every data command works signed out. The sign-in options `--email ADDRESS`,
+`--password-stdin`, `--totp-stdin`, `--cookie-stdin` and `--keep-alive` are
+inherited by every noun and verb, so they work in any position and the same
+command can read the public pages or an account's pages:
+
+```
+humblebundle bundles list games                         # signed out
+humblebundle bundles list games --email me@example.com   # signed in for this call
+```
+
+`humblebundle session` signs in once and then reads command lines until `quit`,
+ctrl-c or end-of-input. **Every command works at that prompt** — the same nouns
+and verbs as the shell — plus the local `status` (re-validate), `login`/`renew`
+(re-authenticate), `logout` (revoke, then leave), `schema`, `version` and `help`.
+Only `session` itself is unavailable (already inside one), and sign-in flags are
+unnecessary there. Nothing is written to disk unless `--to` is used; a session
+lives as long as the process.
+
+`-o json` prints `{product_key: {...}}` for a listing, and a bare record for
+`show` (or the `HumbleChoice`/`Store`/`StoreSearch` dict, which keeps page
+metadata). `-o jsonl` prints one object per line and `-o tsv` a header row plus
+tab-separated rows; both describe the records rather than the envelope.
+`--fields` projects the product records. Without `-o`, a table is printed, and
+`-q` drops the count, the tips and the download progress.
+
+Exit codes: `0` success, `1` other library error (message on stderr), `2` bad
+usage, `3` sign-in failure, `4` record not found, `5` network failure.
+`python -m humblebundle` is equivalent.
+
+Auth commands read secrets from stdin or a prompt, never from `argv`:
+
+```
+humblebundle auth login  --email EMAIL [--password-stdin] [--totp-stdin]
+                         [--cookie-stdin] [--export] [--keep-alive] [output]
+humblebundle auth status [--cookie-stdin | --email EMAIL --password-stdin] [output]
+humblebundle auth logout [--cookie-stdin | --email EMAIL --password-stdin] [output]
+```
+
 
 ## Errors
 
@@ -299,7 +650,15 @@ equivalent.
 | `BundleNotFoundError` | bundle page exposed no bundle detail data |
 | `StoreProductNotFoundError` | store product page exposed no product data |
 | `AgeVerificationError` | store product is age-gated and no birthdate was usable |
-| `AuthenticationError` | login rejected / captcha or 2FA required |
+| `LibraryItemNotFoundError` | no owned library item matched the given id, title or query (message lists the closest candidates) |
+| `OrderNotFoundError` | no order on the account has that number or id |
+| `WishlistUnavailableError` | the wishlist feature is switched off site-wide (HTTP 4xx on every entry point); never retried |
+| `AuthenticationError` | sign-in rejected, or a session was refused |
+| `InvalidCredentialsError` | the e-mail/password pair was refused (message is generic on purpose, so account existence cannot be probed) |
+| `ProviderSignInRequiredError` | the account has no password; sign in with `humblebundle auth login --cookie-stdin` |
+| `SecondFactorRequiredError` | the account has a second factor; pass `totp=callable`, or use a cookie for WebAuthn |
+| `SessionExpiredError` | the site rejected the session even after renewal — signed out elsewhere |
+| `AccountLockedError` | sign-in throttled or the account locked; never retried |
 
 Retries (default 3) apply to connection errors and HTTP 429/500/502/503/504 with
 exponential backoff and `Retry-After` support.
@@ -314,8 +673,9 @@ exponential backoff and `Retry-After` support.
 4. Treat `PageDataError` as "upstream layout changed", not as a user error.
 5. Reuse a single `HumbleBundleClient` for multiple calls; creating one per call
    discards the connection pool and increases the chance of rate limiting.
-6. Public data only — no login is required for `bundles`, `bundle`, `items`,
-   `choices`, `store`, `store_product` or `store_search`.
+6. Public data needs no login: `bundles`, `bundle`, `items`, `choices`, `store`,
+   `store_product` and `store_search` work anonymously. Account pages need
+   `HumbleBundleClient(auth=SessionManager(...))`.
 7. Run `humblebundle schema` to refresh field knowledge instead of guessing.
 8. `Store`/`StoreSearch` are mappings but also carry page metadata; iterate
    `.products` (or the mapping) for products and read `.sections`, `.facets`,
@@ -325,6 +685,24 @@ exponential backoff and `Retry-After` support.
 10. Age-gated store products are handled automatically (a plain
     `age_gate_verified_birthdate` cookie); set
     `age_gate_birthdate=None` to opt out and receive `AgeVerificationError`.
+11. Account methods (`wallet`, `account`, `library`, `library_item`,
+    `download_manifest`, `orders`, `order`) raise `AuthenticationError` when the
+    client has no session — that means "sign in first", not "the site changed".
+12. `download_manifest()` does no I/O. It returns signed, expiring URLs
+    (`DownloadFile.url`, `.torrent_url`); stream them yourself and never cache
+    them, because they expire (`DownloadManifest.expires_at`).
+13. An item may carry keys, downloads, both, or neither (a third-party
+    redemption link). Branch on `has_keys` / `has_downloads` /
+    `key.redemption_url` rather than assuming one shape.
+14. Keys are `Secret` objects: `reveal()` returns the string, `repr()` shows
+    `***`. Never log a revealed key or put it in `argv`.
+15. `client.wishlist()` always raises `WishlistUnavailableError` — the feature is
+    off site-wide. Do not retry or work around it.
+16. Never put a password, cookie value or session token in code, a log line or
+    an exception message — wrap it in `Secret`. `Secret`'s `repr`, `str` and
+    `format` are already `***`.
+17. Never accept a secret as a CLI argument; `humblebundle auth` reads them from
+    stdin or a prompt on purpose.
 
 ## Source layout
 
@@ -334,11 +712,18 @@ humblebundle/
   client.py      HumbleBundleClient, AsyncHumbleBundleClient
   models.py      Bundle, BundleItem, ChoiceGame, Tier, Money, HumbleChoice,
                  Store, StoreSearch, StoreProduct, StoreProductDetail,
-                 StoreSort, describe_models
+                 StoreSort, Wallet, Account, Library, LibraryItem, LibraryKey,
+                 LibraryDownload, DownloadFile, DownloadManifest, OrderHistory,
+                 Order, OrderItem, LibrarySort, OrderSort, describe_models
   get.py         module-level helpers on a per-thread default client
   cli.py         argparse CLI (also `python -m humblebundle`)
   logger.py      configure_logging / silence / get_logger
   exceptions.py  error hierarchy
+  _auth/         authentication: _ory (Ory requests), _kratos (password flow),
+                 _refresh (best-effort session extension), _cookie (browser-cookie
+                 flow), _store (session storage), _manager (SessionManager
+                 lifecycle), _models (Secret, AuthSession, AuthStatus, Cookie,
+                 Credentials)
   _http.py       transport: GET via requests, server-action POST via http.client
   _parser.py     locate feed/tiers/products/store blocks in page data
   _rsc.py        Next.js React Server Components payload reader

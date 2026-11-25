@@ -7,15 +7,16 @@ from datetime import datetime, timezone
 
 import pytest
 
-from conftest import feed_page, make_page
+from conftest import FakeSource, feed_page, make_page
 from humblebundle import (
     Bundle,
     BundleNotFoundError,
     Category,
+    FetchError,
     HumbleBundleClient,
-    HumbleBundleError,
     PageDataError,
 )
+from test_auth import StubManager
 
 BUNDLE_VALUE = {
     "productKey": "survivalfittest_bundle",
@@ -283,6 +284,46 @@ def test_page_without_bundle_detail_raises(source_factory) -> None:
         client.bundle("x")
 
 
+class NotFoundSource(FakeSource):
+    """A source that answers 404 for pages it does not have."""
+
+    def get_text(self, path_or_url: str) -> str:
+        self.calls.append(path_or_url)
+        if path_or_url in self.pages:
+            return self.pages[path_or_url]
+        raise FetchError(f"HTTP 404 for {path_or_url}", url=path_or_url, status_code=404)
+
+
+def test_a_bundle_key_opens_the_bundle(source_factory) -> None:
+    """The key printed by ``bundles`` works, so no one has to derive the slug."""
+    page_url = "https://www.humblebundle.com/games/survival-fittest"
+    source = NotFoundSource({"games": feed_page(BUNDLE_VALUE), page_url: detail_page()})
+    client = HumbleBundleClient(source=source)
+
+    bundle = client.bundle("survivalfittest_bundle")
+
+    assert bundle.slug == "survival-fittest"
+    assert source.calls == ["games/survivalfittest_bundle", "games", page_url]
+
+
+def test_a_bundle_title_opens_the_bundle() -> None:
+    """A title is unique enough to resolve, and friendlier than a key."""
+    page_url = "https://www.humblebundle.com/games/survival-fittest"
+    source = NotFoundSource({"games": feed_page(BUNDLE_VALUE), page_url: detail_page()})
+    client = HumbleBundleClient(source=source)
+
+    assert client.bundle("survival fittest").slug == "survival-fittest"
+
+
+def test_an_unknown_bundle_name_keeps_the_original_error() -> None:
+    """Nothing matched, so the caller sees the real failure, not a lookup error."""
+    source = NotFoundSource({"games": feed_page(BUNDLE_VALUE)})
+    client = HumbleBundleClient(source=source)
+
+    with pytest.raises(FetchError, match="404"):
+        client.bundle("no-such-bundle")
+
+
 def test_choices_parses_products_and_media(source_factory) -> None:
     page = make_page(
         [
@@ -345,11 +386,11 @@ def test_choices_ignores_malformed_products(source_factory) -> None:
     assert choice.year is not None
 
 
-def test_login_requires_a_session(source_factory) -> None:
+def test_authenticated_client_validates_without_a_session(source_factory) -> None:
     client = HumbleBundleClient(source=source_factory({}))
 
-    with pytest.raises(HumbleBundleError, match="no session"):
-        client.login("user", "password")
+    assert client.auth is None
+    assert client.auth_status().valid is False
 
 
 def test_client_context_manager_closes_source() -> None:
@@ -366,3 +407,32 @@ def test_client_context_manager_closes_source() -> None:
         pass
 
     assert closed == [True]
+
+
+def test_authenticated_client_can_hold_the_session_open() -> None:
+    """``keep_alive=True`` is forwarded, so a long-running client stays signed in."""
+    client = HumbleBundleClient.authenticated("me@example.com", "hunter2", keep_alive=True)
+
+    assert client.auth is not None
+    assert client.auth._keep_alive is True
+    client.close()
+
+
+def test_authenticated_client_is_not_kept_alive_by_default() -> None:
+    """A one-shot command must not leave a background thread behind."""
+    client = HumbleBundleClient.authenticated("me@example.com", "hunter2")
+
+    assert client.auth is not None
+    assert client.auth._keep_alive is False
+    client.close()
+
+
+def test_close_stops_the_session_manager() -> None:
+    """Closing the client releases the keep-alive thread as well as the transport."""
+    manager = StubManager()
+    client = HumbleBundleClient(source=FakeSource({}), auth=manager)
+    assert manager._stop.is_set() is False
+
+    client.close()
+
+    assert manager._stop.is_set() is True

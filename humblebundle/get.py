@@ -25,28 +25,45 @@ from collections.abc import Iterable
 
 from .client import HumbleBundleClient
 from .models import (
+    Account,
     Bundle,
     BundleItem,
     Category,
+    DownloadManifest,
     HumbleChoice,
+    Library,
+    LibraryItem,
+    LibrarySort,
+    Order,
+    OrderHistory,
+    OrderSort,
     ProductCollection,
     Store,
     StoreProductDetail,
     StoreSearch,
     StoreSort,
+    Wallet,
 )
 
 __all__ = [
+    "account",
     "bundle",
     "bundles",
     "choices",
     "default_client",
+    "download_manifest",
     "items",
+    "library",
+    "library_item",
+    "order",
+    "orders",
     "reset_default_client",
     "set_default_client",
     "store",
     "store_product",
     "store_search",
+    "wallet",
+    "wishlist",
 ]
 
 _local = threading.local()
@@ -137,3 +154,80 @@ def store_search(
         platforms=platforms,
         delivery_methods=delivery_methods,
     )
+
+
+# -- account helpers -------------------------------------------------------
+#
+# These need a signed-in client. Install one for the thread first::
+#
+#     humblebundle.set_default_client(
+#         humblebundle.HumbleBundleClient.authenticated("me@example.com", password)
+#     )
+#     for item in humblebundle.library().values():
+#         print(item.title)
+
+
+def wallet() -> Wallet:
+    """Return the account's store credit. See :meth:`HumbleBundleClient.wallet`."""
+    return default_client().wallet()
+
+
+def account() -> Account:
+    """Return the signed-in profile. See :meth:`HumbleBundleClient.account`."""
+    return default_client().account()
+
+
+def library(
+    *,
+    page: int = 1,
+    per_page: int = 100,
+    sort: LibrarySort | str | None = None,
+    query: str = "",
+    hide_revealed: bool = False,
+    hide_expired: bool = False,
+) -> Library:
+    """Return one page of the library. See :meth:`HumbleBundleClient.library`."""
+    return default_client().library(
+        page=page,
+        per_page=per_page,
+        sort=sort,
+        query=query,
+        hide_revealed=hide_revealed,
+        hide_expired=hide_expired,
+    )
+
+
+def library_item(item_or_id: LibraryItem | str) -> LibraryItem:
+    """Return one owned item. See :meth:`HumbleBundleClient.library_item`."""
+    return default_client().library_item(item_or_id)
+
+
+def download_manifest(
+    item_or_id: LibraryItem | str,
+    *,
+    download_key: str | None = None,
+    platform: str | None = None,
+) -> DownloadManifest:
+    """Return signed download URLs. See :meth:`HumbleBundleClient.download_manifest`.
+
+    Nothing is downloaded: the manifest carries the URLs, and the caller decides
+    whether and how to write the bytes to disk.
+    """
+    return default_client().download_manifest(
+        item_or_id, download_key=download_key, platform=platform
+    )
+
+
+def orders(sort: OrderSort | str | None = None) -> OrderHistory:
+    """Return the order history. See :meth:`HumbleBundleClient.orders`."""
+    return default_client().orders(sort)
+
+
+def order(order_number_or_id: str) -> Order:
+    """Return one order. See :meth:`HumbleBundleClient.order`."""
+    return default_client().order(order_number_or_id)
+
+
+def wishlist() -> None:
+    """Raise: the store wishlist is off. See :meth:`HumbleBundleClient.wishlist`."""
+    default_client().wishlist()

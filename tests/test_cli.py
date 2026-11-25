@@ -54,6 +54,7 @@ class FakeClient:
         store=None,
         product=None,
         search=None,
+        items=None,
     ) -> None:
         self.products = products if products is not None else BUNDLES
         self.choice = choice
@@ -61,6 +62,7 @@ class FakeClient:
         self._store = store
         self._product = product
         self._search = search
+        self._items = items
         self.calls: list[tuple] = []
 
     def _maybe_raise(self) -> None:
@@ -80,6 +82,8 @@ class FakeClient:
     def items(self, bundle_or_slug):
         self.calls.append(("items", bundle_or_slug))
         self._maybe_raise()
+        if self._items is not None:
+            return self._items
         return self.products if self.products is ITEMS else ITEMS
 
     def choices(self, month=None, year=None):
@@ -154,7 +158,7 @@ def install(monkeypatch, client: FakeClient) -> FakeClient:
 def test_bundles_json_output(monkeypatch, capsys) -> None:
     install(monkeypatch, FakeClient())
 
-    code = cli.main(["bundles", "--json"])
+    code = cli.main(["bundles", "list", "--json"])
 
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
@@ -166,7 +170,7 @@ def test_bundles_json_output(monkeypatch, capsys) -> None:
 def test_bundles_passes_categories(monkeypatch) -> None:
     client = install(monkeypatch, FakeClient())
 
-    cli.main(["bundles", "books", "software"])
+    cli.main(["bundles", "list", "books", "software"])
 
     assert client.calls == [("bundles", ["books", "software"])]
 
@@ -174,15 +178,27 @@ def test_bundles_passes_categories(monkeypatch) -> None:
 def test_bundles_default_categories(monkeypatch) -> None:
     client = install(monkeypatch, FakeClient())
 
-    cli.main(["bundles"])
+    cli.main(["bundles", "list"])
 
     assert client.calls == [("bundles", None)]
+
+
+def test_bundles_list_rejects_a_bundle_name_positionally(monkeypatch, capsys) -> None:
+    """A feed noun takes categories; a bundle name belongs to 'bundles show'."""
+    client = install(monkeypatch, FakeClient())
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["bundles", "list", "survival-fittest"])
+
+    assert excinfo.value.code == 2
+    assert "invalid choice" in capsys.readouterr().err
+    assert client.calls == []
 
 
 def test_table_output(monkeypatch, capsys) -> None:
     install(monkeypatch, FakeClient())
 
-    assert cli.main(["bundles"]) == 0
+    assert cli.main(["bundles", "list"]) == 0
 
     out = capsys.readouterr().out
     assert "KEY" in out and "TITLE" in out and "PRICE" in out
@@ -191,10 +207,69 @@ def test_table_output(monkeypatch, capsys) -> None:
     assert "2 products" in out
 
 
+def test_the_table_shows_the_name_the_next_command_needs(monkeypatch, capsys) -> None:
+    """A key alone is not usable by 'bundles show', so the slug is printed too."""
+    bundle = Bundle(key="survivalfittest_bundle", title="Survival Fittest", slug="survival-fittest")
+    install(monkeypatch, FakeClient(products=ProductCollection({bundle.key: bundle})))
+
+    assert cli.main(["bundles", "list"]) == 0
+
+    out = capsys.readouterr().out
+    assert "SLUG" in out
+    assert "survival-fittest" in out
+    # ... and the exact command to run next is spelled out.
+    assert "tip: bundles items survival-fittest" in out
+
+
+def test_a_wrong_bundle_name_says_where_to_look(monkeypatch, capsys) -> None:
+    """A 404 on a bundle name must not leave the user guessing."""
+    install(monkeypatch, FakeClient(error=FetchError("HTTP 404", status_code=404)))
+
+    assert cli.main(["bundles", "show", "survivalfittest_bundle"]) == cli.EXIT_NOT_FOUND
+
+    err = capsys.readouterr().err
+    assert "SLUG column" in err
+    assert "bundles list books" in err
+
+
+def test_store_products_point_at_the_command_that_opens_them(monkeypatch, capsys) -> None:
+    install(monkeypatch, FakeClient(store=STORE))
+
+    assert cli.main(["store", "list"]) == 0
+
+    out = capsys.readouterr().out
+    assert "tip: store show hades" in out
+    # The slug and the key are the same string here, so the column is noise.
+    assert "SLUG" not in out
+
+
+def test_one_record_keeps_a_long_description_on_one_line(monkeypatch, capsys) -> None:
+    """A record view with a whole HTML description would bury every other field."""
+    item = BundleItem(key="item-a", title="Item A", description="<p>" + "word " * 200 + "</p>")
+    install(monkeypatch, FakeClient(items=ProductCollection({item.key: item})))
+
+    assert cli.main(["bundles", "items", "bundle-b", "Item A"]) == cli.EXIT_OK
+
+    lines = capsys.readouterr().out.splitlines()
+    description = next(line for line in lines if line.startswith("description"))
+    assert len(description) <= 100
+    assert description.endswith("…")
+
+
+def test_one_record_prints_a_price_the_way_the_table_does(monkeypatch, capsys) -> None:
+    install(monkeypatch, FakeClient(items=ITEMS))
+
+    assert cli.main(["bundles", "items", "bundle-b", "Item A"]) == cli.EXIT_OK
+
+    lines = capsys.readouterr().out.splitlines()
+    msrp = next(line for line in lines if line.startswith("msrp"))
+    assert msrp.endswith("30.00 USD")
+
+
 def test_table_respects_fields(monkeypatch, capsys) -> None:
     install(monkeypatch, FakeClient())
 
-    cli.main(["bundles", "--fields", "key,title"])
+    cli.main(["bundles", "list", "--fields", "key,title"])
 
     out = capsys.readouterr().out
     assert "PRICE" not in out
@@ -204,7 +279,7 @@ def test_table_respects_fields(monkeypatch, capsys) -> None:
 def test_json_respects_fields(monkeypatch, capsys) -> None:
     install(monkeypatch, FakeClient())
 
-    cli.main(["bundles", "--json", "--fields", "title"])
+    cli.main(["bundles", "list", "--json", "--fields", "title"])
 
     payload = json.loads(capsys.readouterr().out)
     assert payload["bundle-a"] == {"title": "Bundle A"}
@@ -213,25 +288,24 @@ def test_json_respects_fields(monkeypatch, capsys) -> None:
 def test_limit_truncates_output(monkeypatch, capsys) -> None:
     install(monkeypatch, FakeClient())
 
-    cli.main(["bundles", "--json", "--limit", "1"])
+    cli.main(["bundles", "list", "--json", "--limit", "1"])
 
     payload = json.loads(capsys.readouterr().out)
     assert list(payload) == ["bundle-b"]
 
 
-def test_bundle_command_with_items(monkeypatch) -> None:
+def test_bundle_items_asks_the_client_for_the_contents(monkeypatch) -> None:
     client = install(monkeypatch, FakeClient(products=ITEMS))
 
-    cli.main(["bundle", "some-slug", "--items", "--json"])
+    cli.main(["bundles", "items", "some-slug", "--json"])
 
-    assert ("bundle", "some-slug") in client.calls
-    assert ("items", ITEMS.first) in client.calls
+    assert client.calls == [("items", "some-slug")]
 
 
-def test_items_command_json(monkeypatch, capsys) -> None:
+def test_bundle_items_json(monkeypatch, capsys) -> None:
     install(monkeypatch, FakeClient(products=ITEMS))
 
-    cli.main(["items", "survival-fittest", "--json"])
+    cli.main(["bundles", "items", "survival-fittest", "--json"])
 
     payload = json.loads(capsys.readouterr().out)
     assert payload["item-a"]["msrp"] == {"amount": 30.0, "currency": "USD"}
@@ -245,7 +319,7 @@ def test_choices_command_json(monkeypatch, capsys) -> None:
     )
     install(monkeypatch, FakeClient(choice=choice))
 
-    cli.main(["choices", "--month", "November", "--year", "2026", "--json"])
+    cli.main(["choices", "list", "--json"])
 
     payload = json.loads(capsys.readouterr().out)
     assert payload["month"] == "November"
@@ -257,7 +331,7 @@ def test_choices_fields_projection(monkeypatch, capsys) -> None:
     choice = HumbleChoice(games={"game-1": ChoiceGame(key="game-1", title="Game One")})
     install(monkeypatch, FakeClient(choice=choice))
 
-    cli.main(["choices", "--json", "--fields", "title"])
+    cli.main(["choices", "list", "--json", "--fields", "title"])
 
     payload = json.loads(capsys.readouterr().out)
     assert payload["games"] == {"game-1": {"title": "Game One"}}
@@ -273,10 +347,10 @@ def test_schema_command(monkeypatch, capsys) -> None:
     assert payload["models"]["Bundle"]["fields"]["title"]["description"]
 
 
-def test_library_errors_return_exit_code_one(monkeypatch, capsys) -> None:
+def test_a_network_failure_exits_with_the_network_code(monkeypatch, capsys) -> None:
     install(monkeypatch, FakeClient(error=FetchError("boom")))
 
-    assert cli.main(["bundles"]) == 1
+    assert cli.main(["bundles", "list"]) == cli.EXIT_NETWORK
 
     captured = capsys.readouterr()
     assert "error: boom" in captured.err
@@ -302,7 +376,7 @@ def test_version_flag() -> None:
 def test_store_command_defaults_to_the_landing_page(monkeypatch) -> None:
     client = install(monkeypatch, FakeClient())
 
-    cli.main(["store"])
+    cli.main(["store", "list"])
 
     assert ("store", "store") in client.calls
 
@@ -310,7 +384,7 @@ def test_store_command_defaults_to_the_landing_page(monkeypatch) -> None:
 def test_store_command_json_includes_metadata(monkeypatch, capsys) -> None:
     install(monkeypatch, FakeClient())
 
-    assert cli.main(["store", "--json"]) == 0
+    assert cli.main(["store", "list", "--json"]) == 0
 
     payload = json.loads(capsys.readouterr().out)
     assert payload["url"] == "https://www.humblebundle.com/store"
@@ -324,7 +398,7 @@ def test_store_command_json_includes_metadata(monkeypatch, capsys) -> None:
 def test_store_command_fields_projects_products(monkeypatch, capsys) -> None:
     install(monkeypatch, FakeClient())
 
-    cli.main(["store", "--json", "--fields", "title"])
+    cli.main(["store", "list", "--json", "--fields", "title"])
 
     payload = json.loads(capsys.readouterr().out)
     assert payload["products"] == {
@@ -337,7 +411,7 @@ def test_store_command_fields_projects_products(monkeypatch, capsys) -> None:
 def test_store_command_section_filter(monkeypatch, capsys) -> None:
     install(monkeypatch, FakeClient())
 
-    assert cli.main(["store", "--section", "Featured Deals", "--json"]) == 0
+    assert cli.main(["store", "list", "--section", "Featured Deals", "--json"]) == 0
 
     payload = json.loads(capsys.readouterr().out)
     assert [section["key"] for section in payload["sections"]] == ["featured-deals"]
@@ -347,7 +421,7 @@ def test_store_command_section_filter(monkeypatch, capsys) -> None:
 def test_store_command_unknown_section(monkeypatch, capsys) -> None:
     install(monkeypatch, FakeClient())
 
-    assert cli.main(["store", "--section", "nope"]) == 1
+    assert cli.main(["store", "list", "--section", "nope"]) == cli.EXIT_NOT_FOUND
 
     captured = capsys.readouterr()
     assert "no section 'nope'" in captured.err
@@ -357,7 +431,7 @@ def test_store_command_unknown_section(monkeypatch, capsys) -> None:
 def test_store_command_limit(monkeypatch, capsys) -> None:
     install(monkeypatch, FakeClient())
 
-    cli.main(["store", "--json", "--limit", "1"])
+    cli.main(["store", "list", "--json", "--limit", "1"])
 
     payload = json.loads(capsys.readouterr().out)
     assert list(payload["products"]) == ["hades"]
@@ -368,17 +442,17 @@ def test_store_command_limit(monkeypatch, capsys) -> None:
 def test_store_product_command(monkeypatch, capsys) -> None:
     client = install(monkeypatch, FakeClient())
 
-    cli.main(["store-product", "hades", "--json"])
+    cli.main(["store", "show", "hades", "--json"])
 
     assert ("store_product", "hades", None) in client.calls
     payload = json.loads(capsys.readouterr().out)
-    assert payload["hades"]["developers"] == ["Supergiant Games"]
+    assert payload["developers"] == ["Supergiant Games"]
 
 
 def test_store_product_command_passes_birthdate(monkeypatch) -> None:
     client = install(monkeypatch, FakeClient())
 
-    cli.main(["store-product", "hades", "--birthdate", "2000-05-06"])
+    cli.main(["store", "show", "hades", "--birthdate", "2000-05-06"])
 
     assert ("store_product", "hades", "2000-05-06") in client.calls
 
@@ -388,7 +462,8 @@ def test_store_search_command(monkeypatch, capsys) -> None:
 
     cli.main(
         [
-            "store-search",
+            "store",
+            "search",
             "hades",
             "--page",
             "2",
@@ -431,7 +506,7 @@ def test_store_search_command(monkeypatch, capsys) -> None:
 def test_store_search_command_table(monkeypatch, capsys) -> None:
     install(monkeypatch, FakeClient())
 
-    assert cli.main(["store-search", "hades"]) == 0
+    assert cli.main(["store", "search", "hades"]) == 0
 
     out = capsys.readouterr().out
     assert "Hades" in out
@@ -453,7 +528,7 @@ def test_store_table_blank_cells_for_unsold_products(monkeypatch, capsys) -> Non
     )
     install(monkeypatch, FakeClient(store=store))
 
-    assert cli.main(["store"]) == 0
+    assert cli.main(["store", "list"]) == 0
 
     lines = capsys.readouterr().out.splitlines()
     header = next(line for line in lines if line.startswith("KEY"))
