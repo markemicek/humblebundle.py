@@ -43,6 +43,7 @@ flowchart TD
 | `_auth/_manager.py` | Session lifecycle: cache, store, renew, revoke, keep alive | An authenticator + a store |
 | `_auth/_models.py` | `Secret`, `AuthSession`, `AuthStatus`, `Cookie`, `Credentials`, `AuthMethod` — no I/O | Nothing |
 | `models.py` | Frozen value objects and their `from_*` constructors (`Bundle`, `Store*`, `Library*`, `Download*`, `Order*`, `Wallet`, `Account`) | `_values` |
+| `download.py` | The only writer of bytes: atomic `.part` files, checksum verification, per-file failure recording | `_http`, `models`, `exceptions` |
 | `client.py` | Public API: orchestrate transport → parser → models | Everything above |
 | `get.py` | Module-level helpers on a per-thread default client | `client` |
 | `cli.py` | Argument parsing, table/JSON rendering | `client`, `_auth`, `models` |
@@ -259,26 +260,39 @@ keeps the id its page was fetched with, and signing uses the owning
 `entitlements.downloads[].id` (`LibraryDownload.entitlement_id`), which is
 exactly what the site's own download button posts.
 
-## Why downloads are described, not fetched
+## Why reading and writing downloads are separate
 
 `download_manifest()` returns URLs; it never touches the CDN. Three reasons:
 
 * **The URLs are signed and expiring** (`DownloadManifest.expires_at`), so a
-  library that "helpfully" fetched them would produce files whose provenance is
+  read that "helpfully" fetched them would produce files whose provenance is
   unclear and a cache that goes stale.
 * **The formats are wildly different** — Windows/macOS/Linux archives, DRM-free
   audio in three codecs, ebooks in PDF/EPUB/MOBI, comics, `.torrent` files and
-  third-party redemption links. A library that picked a policy would be wrong for
-  most callers.
+  third-party redemption links. A manifest that picked a policy would be wrong
+  for most callers.
 * **Resume, checksums and destinations are the caller's business.** Every file
   carries `size_bytes`, `md5`, `sha1`, `arch` and `uploaded_at`, which is
   everything needed to write a correct downloader.
 
-The CLI is the one place that writes bytes (`library download --to DIR`),
-because a shell user asked for a file. It streams in 64 KiB chunks, refuses
-paths that escape the destination directory, skips existing files unless
-`--overwrite`, and reports what it wrote — behaviour that belongs in an
-application, not in a library.
+What is *not* a caller's business is the byte plumbing, so `download.py` owns
+it: `HumbleBundleClient.download()` is `download_manifest()` plus
+`Downloader.save()`, and the CLI calls the same module. One implementation means
+one set of semantics for the things that are easy to get wrong:
+
+* write into `name.part`, then `os.replace` — an interrupted transfer cannot
+  leave a truncated file under the real name;
+* hash while streaming and compare with the published `sha1`/`md5` before the
+  rename, deleting the partial file on a mismatch;
+* record a failure per file on the `DownloadReport` rather than raising, so one
+  bad link does not lose the item;
+* refuse a file name that would escape the destination, and never invent one.
+
+Library code still never prints: progress is a `progress=` callback receiving
+`DownloadProgress` events, and the CLI passes a printer. Streaming itself lives
+in `_http.HttpClient.iter_bytes()` (with `iter_session_bytes()` for a bare
+session), so the download path gets the same retry, backoff and `Retry-After`
+handling as every other request.
 
 Keys get the same treatment from the other side: `LibraryKey.key` is a `Secret`,
 `reveal()` is the only way out, `to_dict()` redacts, and the CLI masks it unless
@@ -316,6 +330,8 @@ in that case rather than a breakdown that does not add up.
 | Sign-in throttled or account locked | `AccountLockedError` |
 | Session rejected, and rejected again after renewal | `SessionExpiredError` |
 | Any other sign-in rejection | `AuthenticationError` |
+| A file that cannot be written, or an unusable destination | `DownloadError` |
+| A file that does not match its published checksum | `ChecksumMismatchError` |
 | An account method used with no session | `AuthenticationError` (raised before any fetch) |
 | No owned item matched a name | `LibraryItemNotFoundError` (message lists the candidates) |
 | No order on the account has that number or id | `OrderNotFoundError` |

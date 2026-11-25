@@ -87,6 +87,13 @@ caller can decide what to write and where::
     for entry in client.download_manifest("01234567-0000-4000-8000-000000000000").files:
         print(entry.filename, entry.size, entry.url)
 
+When you do want the files, :meth:`HumbleBundleClient.download` (or an explicit
+:class:`Downloader`) writes them for you -- atomically, checksummed when the site
+publishes one, and with a failure recorded per file rather than raised::
+
+    report = client.download("01234567-0000-4000-8000-000000000000", "./library")
+    print(report.saved, report.failed)
+
 The Humble Store wishlist is currently switched off site-wide, so
 :meth:`HumbleBundleClient.wishlist` raises :class:`WishlistUnavailableError`.
 
@@ -126,11 +133,14 @@ from ._auth import (
 )
 from ._http import HttpClient
 from .client import AsyncHumbleBundleClient, HumbleBundleClient
+from .download import Downloader
 from .exceptions import (
     AccountLockedError,
     AgeVerificationError,
     AuthenticationError,
     BundleNotFoundError,
+    ChecksumMismatchError,
+    DownloadError,
     FetchError,
     HumbleBundleError,
     InvalidCredentialsError,
@@ -150,6 +160,7 @@ from .get import (
     bundles,
     choices,
     default_client,
+    download,
     download_manifest,
     items,
     library,
@@ -172,8 +183,12 @@ from .models import (
     Category,
     ChoiceGame,
     CriticReview,
+    DownloadedFile,
     DownloadFile,
     DownloadManifest,
+    DownloadProgress,
+    DownloadReport,
+    DownloadStatus,
     HumbleChoice,
     Library,
     LibraryDownload,
@@ -221,13 +236,20 @@ __all__ = [
     "BundleItem",
     "BundleNotFoundError",
     "Category",
+    "ChecksumMismatchError",
     "ChoiceGame",
     "Cookie",
     "CookieAuthenticator",
     "Credentials",
     "CriticReview",
+    "DownloadError",
     "DownloadFile",
     "DownloadManifest",
+    "DownloadProgress",
+    "DownloadReport",
+    "DownloadStatus",
+    "DownloadedFile",
+    "Downloader",
     "FetchError",
     "HttpClient",
     "HumbleBundleClient",
@@ -280,6 +302,7 @@ __all__ = [
     "configure_logging",
     "default_client",
     "describe_models",
+    "download",
     "download_manifest",
     "get",
     "get_logger",

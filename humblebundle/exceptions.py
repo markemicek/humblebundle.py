@@ -22,6 +22,8 @@ The hierarchy is intentionally flat:
         ``OrderNotFoundError``
     ``AgeVerificationError``
     ``WishlistUnavailableError``
+    ``DownloadError``
+        ``ChecksumMismatchError``
     ``AuthenticationError``
         ``InvalidCredentialsError``
         ``ProviderSignInRequiredError``
@@ -37,6 +39,8 @@ __all__ = [
     "AgeVerificationError",
     "AuthenticationError",
     "BundleNotFoundError",
+    "ChecksumMismatchError",
+    "DownloadError",
     "FetchError",
     "HumbleBundleError",
     "InvalidCredentialsError",
@@ -129,6 +133,28 @@ class AgeVerificationError(HumbleBundleError):
     client answers it automatically when ``age_gate_birthdate`` is configured;
     this error means the check is still in the way (for example because a
     custom ``source`` cannot store cookies).
+    """
+
+
+class DownloadError(HumbleBundleError):
+    """A file could not be downloaded, or the request to download it made no sense.
+
+    Raised for problems that stop a transfer before it starts -- no signed URL, a
+    returned file name that would escape the destination, an unusable
+    destination, or a transport that cannot stream at all.
+
+    A transfer that starts and then fails is **not** raised: it is recorded as a
+    :attr:`humblebundle.DownloadStatus.FAILED` entry on the
+    :class:`humblebundle.DownloadReport` so the remaining files are still
+    attempted.
+    """
+
+
+class ChecksumMismatchError(DownloadError):
+    """A downloaded file did not match the checksum humblebundle.com published.
+
+    The partial file is deleted, so a retry starts from nothing rather than from
+    corrupt bytes.
     """
 
 

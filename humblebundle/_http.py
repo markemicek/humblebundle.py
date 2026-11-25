@@ -20,11 +20,12 @@ method, which keeps the whole library testable without patching globals.
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import itertools
 import logging
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -33,7 +34,7 @@ import requests
 from ._values import BASE_URL
 from .exceptions import FetchError, RateLimitError
 
-__all__ = ["DEFAULT_HEADERS", "DEFAULT_USER_AGENT", "HttpClient"]
+__all__ = ["DEFAULT_HEADERS", "DEFAULT_USER_AGENT", "HttpClient", "iter_session_bytes"]
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +54,17 @@ _RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
 
 #: Makes every multipart boundary unique within the process.
 _BOUNDARY_COUNTER = itertools.count(1)
+
+
+def _retry_after(response: Any) -> str | None:
+    """Return a response's ``Retry-After`` header, when it has headers."""
+    headers = getattr(response, "headers", None)
+    if not headers:
+        return None
+    try:
+        return headers.get("Retry-After")
+    except AttributeError:  # pragma: no cover - defensive
+        return None
 
 
 class HttpClient:
@@ -131,6 +143,90 @@ class HttpClient:
                 responses.
         """
         return self._request("GET", path_or_url)
+
+    def iter_bytes(
+        self,
+        path_or_url: str,
+        *,
+        headers: Mapping[str, str] | None = None,
+        chunk_size: int = 1 << 16,
+    ) -> Iterator[bytes]:
+        """Stream a response body in chunks.
+
+        Only the *start* of the response is retried: a failure after the first
+        chunk has been yielded cannot be resumed, so the caller restarts the
+        transfer instead. Status handling matches :meth:`get_text`.
+
+        Args:
+            path_or_url: Absolute URL or a site-relative path.
+            headers: Extra request headers.
+            chunk_size: Number of bytes to yield per chunk.
+
+        Returns:
+            An iterator of byte chunks, empty chunks omitted.
+
+        Raises:
+            RateLimitError: If humblebundle.com keeps answering with HTTP 429.
+            FetchError: For connection errors, timeouts and other failed
+                responses.
+        """
+        url = self.absolute(path_or_url)
+        extra = dict(headers) if headers else None
+        last_error: Exception | None = None
+
+        for attempt in range(self.retries + 1):
+            try:
+                response = self._session.get(
+                    url,
+                    stream=True,
+                    timeout=self.timeout,
+                    headers=extra,
+                )
+            except (OSError, http.client.HTTPException, requests.RequestException) as exc:
+                last_error = exc
+                logger.debug(
+                    "download of %s could not start (attempt %d): %s", url, attempt + 1, exc
+                )
+                if attempt < self.retries:
+                    self._sleep(self.backoff * (2**attempt))
+                continue
+
+            try:
+                status = response.status_code
+                if status in _RETRY_STATUS and attempt < self.retries:
+                    delay = self._retry_delay(_retry_after(response), attempt)
+                    logger.debug("HTTP %d from %s; retrying in %.2fs", status, url, delay)
+                    self._sleep(delay)
+                    continue
+                if status == 429:
+                    raise RateLimitError(
+                        f"rate limited by humblebundle.com while downloading {url}",
+                        url=url,
+                        status_code=status,
+                    )
+                if status >= 400:
+                    raise FetchError(
+                        f"humblebundle.com returned HTTP {status} for {url}",
+                        url=url,
+                        status_code=status,
+                    )
+                try:
+                    for chunk in response.iter_content(chunk_size):
+                        if chunk:
+                            yield chunk
+                except (OSError, http.client.HTTPException, requests.RequestException) as exc:
+                    raise FetchError(
+                        f"download of {url} was interrupted: {exc}",
+                        url=url,
+                    ) from exc
+                return
+            finally:
+                response.close()
+
+        raise FetchError(
+            f"could not reach humblebundle.com at {url}: {last_error}",
+            url=url,
+        ) from last_error
 
     def post_text(
         self,
@@ -391,3 +487,90 @@ class HttpClient:
 
     def __exit__(self, *exc_info: Any) -> None:
         self.close()
+
+
+def iter_session_bytes(
+    session: Any,
+    url: str,
+    *,
+    timeout: float = 30.0,
+    retries: int = 0,
+    backoff: float = 0.5,
+    chunk_size: int = 1 << 16,
+    sleep: Callable[[float], None] = time.sleep,
+) -> Iterator[bytes]:
+    """Stream ``url`` through a bare :class:`requests.Session`.
+
+    A ``source`` passed to a client may be a plain session wrapper rather than
+    an :class:`HttpClient`, in which case there is no ``iter_bytes`` to use.
+    This adapter applies the same retry policy for the start of the response so
+    such a caller still gets backoff and ``Retry-After`` handling.
+
+    Args:
+        session: An object with a ``requests``-compatible ``get`` method.
+        url: Absolute URL to stream.
+        timeout: Per-request timeout in seconds.
+        retries: Number of additional attempts to start the response.
+        backoff: Base delay in seconds for exponential backoff.
+        chunk_size: Number of bytes to yield per chunk.
+        sleep: Sleep function, injected for tests.
+
+    Returns:
+        An iterator of byte chunks, empty chunks omitted.
+
+    Raises:
+        RateLimitError: If the CDN keeps answering with HTTP 429.
+        FetchError: For connection errors, timeouts and other failed responses.
+    """
+    last_error: Exception | None = None
+
+    for attempt in range(retries + 1):
+        try:
+            response = session.get(url, stream=True, timeout=timeout)
+        except (OSError, http.client.HTTPException, requests.RequestException) as exc:
+            last_error = exc
+            logger.debug("download of %s could not start (attempt %d): %s", url, attempt + 1, exc)
+            if attempt < retries:
+                sleep(backoff * (2**attempt))
+            continue
+
+        try:
+            status = response.status_code
+            retry_after = _retry_after(response)
+            if status in _RETRY_STATUS and attempt < retries:
+                delay = backoff * (2**attempt)
+                if retry_after:
+                    with contextlib.suppress(ValueError):
+                        delay = max(0.0, float(retry_after))
+                logger.debug("HTTP %d from %s; retrying in %.2fs", status, url, delay)
+                sleep(delay)
+                continue
+            if status == 429:
+                raise RateLimitError(
+                    f"rate limited by humblebundle.com while downloading {url}",
+                    url=url,
+                    status_code=status,
+                )
+            if status >= 400:
+                raise FetchError(
+                    f"humblebundle.com returned HTTP {status} for {url}",
+                    url=url,
+                    status_code=status,
+                )
+            try:
+                for chunk in response.iter_content(chunk_size):
+                    if chunk:
+                        yield chunk
+            except (OSError, http.client.HTTPException, requests.RequestException) as exc:
+                raise FetchError(
+                    f"download of {url} was interrupted: {exc}",
+                    url=url,
+                ) from exc
+            return
+        finally:
+            response.close()
+
+    raise FetchError(
+        f"could not reach humblebundle.com at {url}: {last_error}",
+        url=url,
+    ) from last_error

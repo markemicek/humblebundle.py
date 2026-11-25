@@ -22,14 +22,17 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Iterable
+from pathlib import Path
 
 from .client import HumbleBundleClient
+from .download import ProgressCallback
 from .models import (
     Account,
     Bundle,
     BundleItem,
     Category,
     DownloadManifest,
+    DownloadReport,
     HumbleChoice,
     Library,
     LibraryItem,
@@ -51,6 +54,7 @@ __all__ = [
     "bundles",
     "choices",
     "default_client",
+    "download",
     "download_manifest",
     "items",
     "library",
@@ -215,6 +219,37 @@ def download_manifest(
     """
     return default_client().download_manifest(
         item_or_id, download_key=download_key, platform=platform
+    )
+
+
+def download(
+    item_or_id: LibraryItem | str,
+    destination: str | Path,
+    *,
+    download_key: str | None = None,
+    platform: str | None = None,
+    files: Iterable[str] | None = None,
+    torrent: bool = False,
+    overwrite: bool = False,
+    verify: bool = True,
+    progress: ProgressCallback | None = None,
+) -> DownloadReport:
+    """Download an owned item's files. See :meth:`HumbleBundleClient.download`.
+
+    The files are streamed into a ``.part`` file, checksummed, and moved into
+    place when complete. A file that fails is recorded on the returned
+    :class:`humblebundle.DownloadReport` instead of raising.
+    """
+    return default_client().download(
+        item_or_id,
+        destination,
+        download_key=download_key,
+        platform=platform,
+        files=files,
+        torrent=torrent,
+        overwrite=overwrite,
+        verify=verify,
+        progress=progress,
     )
 
 

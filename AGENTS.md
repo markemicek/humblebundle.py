@@ -162,8 +162,10 @@ redeems or claims anything. Runtime code lives in `humblebundle/`, tests in
     `subproduct.signedUrls.signedUrls{<machine>{<groupKey>{<filename>: url,
     <filename>.torrent: url}}}` plus `expiresAt`, so `library_item()` already
     returns fetchable `DownloadFile.url`s and `download_manifest()` does no I/O
-    beyond re-signing what is missing. Keep that separation: the library exposes
-    URLs, only `cli.library download --to` writes bytes.
+    beyond re-signing what is missing. Keep that separation: a read method
+    returns URLs, and **only `humblebundle/download.py` writes bytes**. The CLI
+    calls that module rather than streaming itself, so `Downloader` is the one
+    place where atomic writes, checksums and retries live.
 28. **Orders are keyed by UUID, not by order number.**
     `/home/purchases/<orderNumber>` renders an empty page while
     `/home/purchases/<uuid>` carries the full view, so `order()` prefers the

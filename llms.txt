@@ -23,9 +23,11 @@ from humblebundle import (
     Wallet, Account, Library, LibraryItem, LibraryKey, LibraryDownload,
     DownloadFile, DownloadManifest, OrderHistory, Order, OrderItem,
     LibrarySort, OrderSort,
+    DownloadReport, DownloadedFile, DownloadProgress, DownloadStatus,
     HumbleBundleError, FetchError, RateLimitError, PageDataError,
     BundleNotFoundError, StoreProductNotFoundError, AgeVerificationError,
     LibraryItemNotFoundError, OrderNotFoundError, WishlistUnavailableError,
+    DownloadError, ChecksumMismatchError,
     AuthenticationError, InvalidCredentialsError, SecondFactorRequiredError,
     SessionExpiredError, AccountLockedError, ProviderSignInRequiredError,
     # authentication
@@ -37,7 +39,9 @@ from humblebundle import (
     bundles, bundle, items, choices,            # module-level convenience functions
     store, store_product, store_search,
     wallet, account, library, library_item,     # account convenience functions
-    download_manifest, orders, order, wishlist,
+    download_manifest, download, orders, order, wishlist,
+    # downloading (the only code that writes bytes)
+    Downloader, DownloadReport, DownloadedFile, DownloadProgress, DownloadStatus,
 )
 ```
 
@@ -76,6 +80,11 @@ item  = client.library_item("01234567-0000-4000-8000-000000000000")
 manifest = client.download_manifest(item)     # DownloadManifest: signed URLs, NO I/O
 for f in manifest.files:
     print(f.filename, f.size, f.url, f.torrent_url)
+
+report = client.download(item, "./library")  # DownloadReport: writes the bytes
+print(report.saved, report.bytes_written, report.ok)
+for entry in report.failed:                   # per-file failure, not an exception
+    print(entry.filename, entry.status_code, entry.error)
 
 history = client.orders(sort="total")         # OrderHistory: .total, .pages, .next_page()
 detail  = client.order("TEST000000000000")    # Order: .items, .total, .taxes, .donations
@@ -125,6 +134,19 @@ client.download_manifest(
     item_or_id: LibraryItem | str, *,
     download_key: str | None = None, platform: str | None = None,
 ) -> DownloadManifest
+client.download(
+    item_or_id: LibraryItem | str, destination: str | Path, *,
+    download_key: str | None = None, platform: str | None = None,
+    files: Iterable[str] | None = None, torrent: bool = False,
+    overwrite: bool = False, verify: bool = True,
+    progress: Callable[[DownloadProgress], None] | None = None,
+) -> DownloadReport
+Downloader(client=None, *, overwrite=False, verify=True, attempts=2,
+           chunk_size=65536, timeout=None, progress=None, stream=None)
+    .save(manifest, destination, *, files=None, torrent=False) -> DownloadReport
+    .save_item(item_or_id, destination, **options) -> DownloadReport
+    .save_file(file, path, *, torrent=False, relative=None) -> DownloadedFile
+    .close() -> None
 client.orders(sort: OrderSort | str | None = None, *, page: int = 1) -> OrderHistory
 client.order(order_number_or_id: str) -> Order
 client.wishlist() -> NoReturn          # raises WishlistUnavailableError
@@ -495,7 +517,21 @@ plus `.total_bytes`.
 `.file(name)`; supports `len()`, iteration and `[i]`.
 
 `client.download_manifest(...)` performs **no file I/O**: it returns the signed
-URLs and expects the caller to write them.
+URLs and expects the caller to write them. `client.download(...)` (or a
+`Downloader`) writes them: `name.part` + `os.replace`, checksummed against the
+published `sha1`/`md5`, one `DownloadedFile` per file, failures in
+`report.failed` rather than raised.
+
+#### `DownloadReport`, `DownloadedFile`, `DownloadProgress`
+
+* `DownloadReport`: `item_id`, `title`, `root`, `files`; `.saved`, `.skipped`,
+  `.failed`, `.bytes_written`, `.ok`; `len()`, iteration, `[i]`, `to_dict()`.
+* `DownloadedFile`: `filename` (relative), `path` (absolute or `""` when nothing
+  was written), `size_bytes`, `status`, `url`, `status_code`, `verified`,
+  `error`, `.ok`, `to_dict()`.
+* `DownloadProgress`: `filename`, `bytes_written`, `total_bytes`, `status`
+  (`None` while running), `.fraction`, `to_dict()`.
+* `DownloadStatus`: `SAVED`, `SKIPPED`, `FAILED`.
 
 #### `OrderHistory` (a `Mapping[str, Order]`)
 
@@ -653,6 +689,8 @@ humblebundle auth logout [--cookie-stdin | --email EMAIL --password-stdin] [outp
 | `LibraryItemNotFoundError` | no owned library item matched the given id, title or query (message lists the closest candidates) |
 | `OrderNotFoundError` | no order on the account has that number or id |
 | `WishlistUnavailableError` | the wishlist feature is switched off site-wide (HTTP 4xx on every entry point); never retried |
+| `DownloadError` | a file cannot be written, the destination is unusable, a file name would escape it, or nothing matched the selection |
+| `ChecksumMismatchError` | downloaded bytes do not match the published `sha1`/`md5`; the partial file is deleted |
 | `AuthenticationError` | sign-in rejected, or a session was refused |
 | `InvalidCredentialsError` | the e-mail/password pair was refused (message is generic on purpose, so account existence cannot be probed) |
 | `ProviderSignInRequiredError` | the account has no password; sign in with `humblebundle auth login --cookie-stdin` |
@@ -686,11 +724,16 @@ exponential backoff and `Retry-After` support.
     `age_gate_verified_birthdate` cookie); set
     `age_gate_birthdate=None` to opt out and receive `AgeVerificationError`.
 11. Account methods (`wallet`, `account`, `library`, `library_item`,
-    `download_manifest`, `orders`, `order`) raise `AuthenticationError` when the
-    client has no session — that means "sign in first", not "the site changed".
+    `download_manifest`, `download`, `orders`, `order`) raise
+    `AuthenticationError` when the client has no session — that means "sign in
+    first", not "the site changed".
 12. `download_manifest()` does no I/O. It returns signed, expiring URLs
     (`DownloadFile.url`, `.torrent_url`); stream them yourself and never cache
-    them, because they expire (`DownloadManifest.expires_at`).
+    them, because they expire (`DownloadManifest.expires_at`). To have the
+    library write them, use `client.download(item, dir)` (or a `Downloader`):
+    it writes `name.part`, verifies the published `md5`/`sha1`, `os.replace`s
+    the file into place, and returns a `DownloadReport` whose `.failed` entries
+    are per-file failures rather than an exception.
 13. An item may carry keys, downloads, both, or neither (a third-party
     redemption link). Branch on `has_keys` / `has_downloads` /
     `key.redemption_url` rather than assuming one shape.

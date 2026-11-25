@@ -311,29 +311,40 @@ if item.has_downloads:
         print(group.platform, group.title, len(group.files), group.total_bytes)
 ```
 
-`download_manifest()` turns those files into signed URLs. It writes nothing —
-you decide what to do with them:
+`download_manifest()` turns those files into signed URLs and writes nothing:
 
 ```python
-import pathlib
-
 manifest = client.download_manifest(item, platform="audio")
-print(manifest.expires_at)
-
-target = pathlib.Path("music")
-target.mkdir(exist_ok=True)
-
+print(manifest.expires_at, len(manifest.files))
 for entry in manifest.files:
-    with client.session.get(entry.url, stream=True) as response:
-        response.raise_for_status()
-        with (target / entry.filename).open("wb") as handle:
-            for chunk in response.iter_content(1 << 16):
-                handle.write(chunk)
+    print(entry.filename, entry.size, entry.url)
 ```
 
 The URLs expire, so fetch them when you need them rather than caching the
-manifest. `entry.md5` and `entry.sha1` are there if you want to verify what you
-wrote.
+manifest.
+
+To have the library write them, one call is enough:
+
+```python
+report = client.download(item, "music", platform="audio")
+print(report.saved, report.bytes_written)
+for entry in report.failed:
+    print("retry later:", entry.filename, entry.error)
+```
+
+Each file is written to `name.part`, verified against `entry.md5`/`entry.sha1`
+when the site publishes one, and moved into place only when the transfer is
+complete, so an interrupted download never leaves a truncated file. A file that
+fails is recorded on the report instead of raising.
+
+For a reusable policy, build the downloader once and keep it:
+
+```python
+from humblebundle import Downloader
+
+downloader = Downloader(client, overwrite=False, progress=print)
+report = downloader.save(manifest, "music", files=["Album.zip"])
+```
 
 Orders work the same way, page by page:
 

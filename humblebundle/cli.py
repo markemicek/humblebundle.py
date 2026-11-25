@@ -48,8 +48,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import requests
-
 from . import __version__
 from ._auth import (
     CookieAuthenticator,
@@ -57,9 +55,11 @@ from ._auth import (
     SessionManager,
 )
 from .client import HumbleBundleClient
+from .download import Downloader
 from .exceptions import (
     AuthenticationError,
     BundleNotFoundError,
+    DownloadError,
     FetchError,
     HumbleBundleError,
     LibraryItemNotFoundError,
@@ -72,8 +72,9 @@ from .models import (
     Account,
     Bundle,
     Category,
-    DownloadFile,
     DownloadManifest,
+    DownloadProgress,
+    DownloadStatus,
     HumbleChoice,
     Library,
     LibraryItem,
@@ -98,9 +99,6 @@ __all__ = ["build_parser", "main"]
 _CATEGORY_CHOICES = [category.value for category in Category]
 
 _MAX_CELL_WIDTH = 60
-
-#: Size of the chunks a download is written in.
-_DOWNLOAD_CHUNK = 1 << 16
 
 #: How often ``auth login --keep-alive`` looks at the clock, in seconds.
 _STAY_INTERVAL = 2.0
@@ -1102,69 +1100,6 @@ def _format_size(size: int) -> str:
     return f"{size:,} bytes"
 
 
-def _selected_files(manifest: DownloadManifest, args: argparse.Namespace) -> list[DownloadFile]:
-    """Apply the ``--file`` and ``--torrent`` options to a manifest's files."""
-    wanted = {name.strip().casefold() for name in (getattr(args, "files", None) or [])}
-    torrent = bool(getattr(args, "torrent", False))
-
-    chosen: list[DownloadFile] = []
-    for entry in manifest.files:
-        if wanted:
-            names = {(entry.filename or "").casefold(), (entry.name or "").casefold()}
-            if not any(name and name in wanted for name in names):
-                continue
-        if torrent and not entry.torrent_url:
-            continue
-        chosen.append(entry)
-
-    if wanted and not chosen:
-        known = ", ".join(sorted({entry.filename or entry.name or "?" for entry in manifest.files}))
-        raise HumbleBundleError(f"no file matched --file; available: {known}")
-    if torrent and not chosen:
-        raise HumbleBundleError("this item publishes no .torrent files")
-    return chosen
-
-
-def _safe_path(root: Path, name: str) -> Path:
-    """Join ``name`` onto ``root``, refusing names that escape it."""
-    relative = Path(name)
-    if relative.is_absolute() or ".." in relative.parts:
-        raise HumbleBundleError(
-            f"refusing to write {name!r}: humblebundle.com returned an unsafe file name"
-        )
-    return root / relative
-
-
-def _download_to(url: str, path: Path, *, session: Any, overwrite: bool) -> tuple[int, bool]:
-    """Stream ``url`` into ``path``.
-
-    Returns:
-        The number of bytes on disk, and whether this call wrote the file (it
-        does not when the file already exists and ``overwrite`` is false).
-    """
-    if path.exists() and not overwrite:
-        return path.stat().st_size, False
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    response = session.get(url, stream=True, timeout=60)
-    try:
-        if response.status_code >= 400:
-            raise FetchError(
-                f"HTTP {response.status_code} while downloading {path.name}",
-                url=url,
-                status_code=response.status_code,
-            )
-        written = 0
-        with path.open("wb") as handle:
-            for chunk in response.iter_content(_DOWNLOAD_CHUNK):
-                if chunk:
-                    handle.write(chunk)
-                    written += len(chunk)
-    finally:
-        response.close()
-    return written, True
-
-
 def _save_downloads(products: Any, args: argparse.Namespace, client: HumbleBundleClient) -> None:
     """Write the files of a download manifest when ``--to`` was given."""
     if not isinstance(products, DownloadManifest):
@@ -1173,48 +1108,61 @@ def _save_downloads(products: Any, args: argparse.Namespace, client: HumbleBundl
     if not out:
         return
 
-    chosen = _selected_files(products, args)
-    root = Path(out).expanduser().resolve()
-    root.mkdir(parents=True, exist_ok=True)
+    started: set[str] = set()
 
-    session = client.session
-    if session is None:
-        session = requests.Session()
+    def show(event: DownloadProgress) -> None:
+        """Report one file's transfer on a single changing line."""
+        name = Path(event.filename).name
+        if event.status is None:
+            if name not in started:
+                started.add(name)
+                _progress(f"get     {name} ... ")
+            return
+        if event.status is DownloadStatus.SKIPPED:
+            _write("already there")
+        elif event.status is DownloadStatus.SAVED:
+            _write(_format_size(event.bytes_written))
+        else:
+            _write("failed")
 
-    overwrite = bool(getattr(args, "overwrite", False))
-    torrent = bool(getattr(args, "torrent", False))
-    saved = 0
-    skipped = 0
-    total = 0
-    for entry in chosen:
-        url = entry.torrent_url if torrent else entry.url
-        if not url:
-            raise HumbleBundleError(f"no download link for {entry.filename or entry.name}")
-        path = _safe_path(root, entry.filename or entry.name or "download")
+    downloader = Downloader(
+        client,
+        overwrite=bool(getattr(args, "overwrite", False)),
+        progress=None if _quiet else show,
+    )
+    try:
+        report = downloader.save(
+            products,
+            Path(out).expanduser(),
+            files=getattr(args, "files", None),
+            torrent=bool(getattr(args, "torrent", False)),
+        )
+    finally:
+        downloader.close()
 
-        if not _quiet:
-            _progress(f"get     {path.name} ... ")
-        written, replaced = _download_to(url, path, session=session, overwrite=overwrite)
-        if not replaced:
-            skipped += 1
-            if not _quiet:
-                _write("already there")
-            continue
-        saved += 1
-        total += written
-        if not _quiet:
-            _write(_format_size(written))
-
-    if not saved and not skipped:
+    if not report.saved and not report.skipped and not report.failed:
         _write("nothing to save")
         return
 
-    summary = [f"saved {saved} {'file' if saved == 1 else 'files'} to {root}"]
-    if total:
-        summary.append(_format_size(total))
-    if skipped:
-        summary.append(f"{skipped} already there (--overwrite replaces them)")
+    count = len(report.saved)
+    summary = [f"saved {count} {'file' if count == 1 else 'files'} to {report.root}"]
+    if report.bytes_written:
+        summary.append(_format_size(report.bytes_written))
+    if report.skipped:
+        summary.append(f"{len(report.skipped)} already there (--overwrite replaces them)")
+    if report.failed:
+        summary.append(f"{len(report.failed)} failed")
     _write("\n" + ", ".join(summary))
+
+    if report.failed:
+        first = report.failed[0]
+        message = (
+            f"{len(report.failed)} file(s) could not be saved; first failure: "
+            f"{Path(first.filename).name}: {first.error}"
+        )
+        if first.status_code is not None:
+            raise FetchError(message, status_code=first.status_code)
+        raise DownloadError(message)
 
 
 def _bundle_name_tip(name: str, exc: HumbleBundleError) -> str | None:

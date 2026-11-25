@@ -38,9 +38,32 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `library --purchased` / `--bundles` became `library list --kind purchase` /
   `--kind bundle`, with `--kind all` (the default) keeping every entry.
+- **`library download` is now the library downloader.** The CLI no longer streams
+  bytes itself; it builds a `Downloader` and renders its `DownloadReport`, so the
+  file-name safety checks, checksums and retries live in one place.
 
 ### Added
 
+- **Downloading is part of the library now.** `download_manifest()` still does no
+  I/O, but `HumbleBundleClient.download(item, DIR)` and
+  `humblebundle.Downloader` write an item's files for you and return a
+  `DownloadReport` instead of a pile of URLs. A `Downloader` holds the policy
+  (overwrite, verification, attempts, chunk size, progress callback) for a batch,
+  so an application can configure it once and reuse it. Each file is streamed
+  into `name.part` and `os.replace`d into place only after the transfer finished
+  and the published `sha1`/`md5` matched, so an interrupted download never leaves
+  a truncated file behind under the real name.
+- **`DownloadReport`, `DownloadedFile`, `DownloadProgress` and `DownloadStatus`.**
+  A failure is recorded per file (`report.failed`) rather than raised, so one bad
+  link does not lose the rest of the item; `report.ok` answers "did everything
+  land?". `DownloadProgress` events are delivered through `progress=` because
+  library code never prints. All four are in `humblebundle schema`.
+- **`humblebundle.download.select_files()`** — the `--file`/`--torrent`
+  selection rule, reusable outside the CLI.
+- **`HttpClient.iter_bytes()`** and `_http.iter_session_bytes()` stream a response
+  body in chunks with the same retry, backoff and `Retry-After` handling as the
+  page transport.
+- `DownloadError` and `ChecksumMismatchError`, both under `HumbleBundleError`.
 - **`-o/--output table|json|jsonl|tsv`**, with `--json` kept as a shorthand for
   `-o json`. `jsonl` prints one object per line for line-oriented tools, and
   `tsv` prints a header row plus tab-separated rows for spreadsheets; both
@@ -82,6 +105,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **An interrupted download no longer leaves a truncated file called
+  `Archive.zip`.** The bytes go to `Archive.zip.part` and are moved into place
+  with `os.replace` once complete and checksummed, so the next run cannot mistake
+  a half-written file for a finished one.
+- **`library download --torrent` writes `Archive.zip.torrent`** instead of
+  saving the torrent's bytes under the archive's name.
+- **A failed file no longer aborts the whole item.** The remaining files are
+  still downloaded, the failure is listed, and the command exits `5` for a
+  network failure (or `1` for anything else) after printing what was saved.
 - **`library download` now signs the ids the site expects.** A library detail
   page names the *product* in its payload, but `/home/library/content/<id>` (and
   `getSignedUrlsForEntitlements`) are keyed by the *library item id*, so

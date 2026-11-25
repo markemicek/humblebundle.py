@@ -6,6 +6,7 @@ projection and the download writer without touching the network.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -63,7 +64,8 @@ def make_file(name: str = "ProjectWinter.zip", url: str | None = "https://cdn/x"
         filename=name,
         size="156.9 MB",
         size_bytes=164_522_393,
-        md5="d41d8cd98f00b204e9800998ecf8427e",
+        # Matches the payload the fake CDN streams, so verification passes.
+        md5=hashlib.md5(b"zip-bytes").hexdigest(),
         url=url,
         torrent_url="https://cdn/t.torrent",
     )

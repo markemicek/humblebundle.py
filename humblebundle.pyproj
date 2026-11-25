@@ -30,6 +30,7 @@
     <Compile Include="humblebundle\_values.py" />
     <Compile Include="humblebundle\cli.py" />
     <Compile Include="humblebundle\client.py" />
+    <Compile Include="humblebundle\download.py" />
     <Compile Include="humblebundle\exceptions.py" />
     <Compile Include="humblebundle\get.py" />
     <Compile Include="humblebundle\logger.py" />

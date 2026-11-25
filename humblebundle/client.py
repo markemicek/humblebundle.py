@@ -29,6 +29,7 @@ import json
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
+from pathlib import Path
 from typing import Any, NoReturn
 from urllib.parse import quote
 
@@ -61,6 +62,7 @@ from ._parser import (
     wallet_block,
 )
 from ._values import BASE_URL, parse_datetime, utcnow
+from .download import Downloader, ProgressCallback
 from .exceptions import (
     AgeVerificationError,
     AuthenticationError,
@@ -83,6 +85,7 @@ from .models import (
     ChoiceGame,
     DownloadFile,
     DownloadManifest,
+    DownloadReport,
     HumbleChoice,
     Library,
     LibraryDownload,
@@ -1140,6 +1143,79 @@ class HumbleBundleClient:
             raw=block,
         )
 
+    def download(
+        self,
+        item_or_id: LibraryItem | str,
+        destination: str | Path,
+        *,
+        download_key: str | None = None,
+        platform: str | None = None,
+        files: Iterable[str] | None = None,
+        torrent: bool = False,
+        overwrite: bool = False,
+        verify: bool = True,
+        progress: ProgressCallback | None = None,
+    ) -> DownloadReport:
+        """Download an owned item's files to a directory.
+
+        This is :meth:`download_manifest` followed by
+        :meth:`humblebundle.Downloader.save`: the files are streamed into
+        ``name.part``, checksummed against the published ``sha1``/``md5``, and
+        moved into place only when complete, so an interrupted transfer never
+        leaves a truncated file under the real name::
+
+            report = client.download("01234567-0000-4000-8000-000000000000", "./library")
+            print(report.saved, report.failed)
+
+        A file that fails is recorded on the report instead of raising, so one
+        bad link does not lose the rest of the item.
+
+        Args:
+            item_or_id: A :class:`humblebundle.LibraryItem`, an item id, a
+                library URL, or the item's title.
+            destination: Directory to write into. It is created when missing.
+            download_key: Only this download group, as
+                :meth:`download_manifest` accepts.
+            platform: Only this platform's group.
+            files: Filenames or format labels to write. ``None`` writes every
+                file the item publishes.
+            torrent: Fetch each file's ``.torrent`` instead of the file itself.
+            overwrite: Replace files that already exist. When false they are
+                counted as skipped and never requested.
+            verify: Compare the published checksum after each transfer.
+            progress: Called when a file starts, after each chunk, and when it
+                finishes, with a :class:`humblebundle.DownloadProgress`.
+
+        Returns:
+            A :class:`humblebundle.DownloadReport`.
+
+        Raises:
+            LibraryItemNotFoundError: When the item cannot be found.
+            HumbleBundleError: When the item has no matching downloadable files.
+            DownloadError: When the selection matches nothing, or the site
+                returned a file name that would escape ``destination``.
+            AuthenticationError: When the client has no signed-in session.
+            FetchError: If the request for the signed URLs fails.
+
+        Example:
+            >>> client = HumbleBundleClient()                       # doctest: +SKIP
+            >>> report = client.download("Album", "./music")      # doctest: +SKIP
+            >>> [entry.filename for entry in report.saved]         # doctest: +SKIP
+            ['Album.zip']
+        """
+        manifest = self.download_manifest(
+            item_or_id,
+            download_key=download_key,
+            platform=platform,
+        )
+        downloader = Downloader(
+            self,
+            overwrite=overwrite,
+            verify=verify,
+            progress=progress,
+        )
+        return downloader.save(manifest, destination, files=files, torrent=torrent)
+
     def orders(
         self,
         sort: OrderSort | str | None = None,
@@ -1681,6 +1757,33 @@ class AsyncHumbleBundleClient:
             item_or_id,
             download_key=download_key,
             platform=platform,
+        )
+
+    async def download(
+        self,
+        item_or_id: LibraryItem | str,
+        destination: str | Path,
+        *,
+        download_key: str | None = None,
+        platform: str | None = None,
+        files: Iterable[str] | None = None,
+        torrent: bool = False,
+        overwrite: bool = False,
+        verify: bool = True,
+        progress: ProgressCallback | None = None,
+    ) -> DownloadReport:
+        """Asynchronous version of :meth:`HumbleBundleClient.download`."""
+        return await asyncio.to_thread(
+            self._client.download,
+            item_or_id,
+            destination,
+            download_key=download_key,
+            platform=platform,
+            files=files,
+            torrent=torrent,
+            overwrite=overwrite,
+            verify=verify,
+            progress=progress,
         )
 
     async def orders(

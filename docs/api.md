@@ -46,6 +46,7 @@ bundles on first use and cached for the client's lifetime.
 | `library(**options)` | `Library` | one request |
 | `library_item(item_or_id)` | `LibraryItem` (keys and files populated) | one request, plus a library lookup when a title is given |
 | `download_manifest(item_or_id, *, download_key=None, platform=None)` | `DownloadManifest` | one POST, plus the item page when a string is given |
+| `download(item_or_id, destination, **options)` | `DownloadReport` | the manifest request, then one request per file |
 | `orders(sort=None, *, page=1)` | `OrderHistory` | one request |
 | `order(order_number_or_id)` | `Order` | one request, or two when the listing lacks line items |
 | `wishlist()` | never returns — raises `WishlistUnavailableError` | — |
@@ -67,6 +68,7 @@ library = client.library(
 )
 orders = client.orders(OrderSort.TOTAL, page=2)
 manifest = client.download_manifest("Project Winter Soundtrack", platform="audio")
+report = client.download("Project Winter Soundtrack", "./music", verify=True)
 ```
 
 Also: `http` (the transport), `session` (the underlying `requests.Session` or
@@ -87,6 +89,8 @@ via `asyncio.to_thread`, so the event loop stays responsive.
 AsyncHumbleBundleClient(client=None, **options)
 await client.bundles(...) / bundle(...) / items(...) / choices(...)
 await client.store(...) / store_product(...) / store_search(...)
+await client.wallet() / account() / library() / library_item()
+await client.download_manifest(...) / download(...) / orders() / order(...)
 client.auth_status() / a copy of the sync methods, off the event loop
 ```
 
@@ -353,8 +357,9 @@ The site publishes `url.web` as a bare filename, which is what `filename` holds.
 `urls` (`{filename: signed URL}`) and `file(name)` (match by filename or format
 label, case-insensitive).
 
-**Nothing is fetched.** The manifest is the map, not the vehicle: writing to
-disk, resuming and checksumming are left to the caller.
+**Nothing is fetched.** The manifest is the map, not the vehicle. To write the
+files, hand it to a :class:`Downloader` (or call
+`client.download(...)`, which does both steps).
 
 ### `OrderHistory`
 
@@ -392,6 +397,58 @@ Both have `coerce(value)` that accepts the enum, its values, aliases (`"a-z"`,
 the library server-side but not the order history, so `orders()` sorts the page
 locally.
 
+## Downloading
+
+`DownloadManifest` describes; this section writes. Both the client method and
+the CLI use the same implementation.
+
+### `Downloader`
+
+`Downloader(client=None, *, overwrite=False, verify=True, attempts=2,
+chunk_size=65536, timeout=None, progress=None, stream=None)`
+
+Writes the files of a manifest, with one policy for a whole batch:
+
+| Method | Description |
+| --- | --- |
+| `save(manifest, destination, *, files=None, torrent=False)` | write every selected file; returns a `DownloadReport` |
+| `save_item(item_or_id, destination, **options)` | fetch the manifest with the client, then `save()` |
+| `save_file(file, path, *, torrent=False, relative=None)` | write one `DownloadFile`; returns a `DownloadedFile` |
+| `close()` | release the temporary transport created when no client was given |
+
+Behaviour:
+
+* each file is streamed into `name.part` and moved into place with
+  `os.replace` only after the transfer completed **and** the published `sha1`
+  (or `md5`) matched, so an interrupted download never leaves a truncated file
+  under the real name;
+* an existing file is skipped, without a request, unless `overwrite=True`;
+* each file is restarted up to `attempts` times on a transport error, and the
+  transport itself still applies the client's retry/`Retry-After` policy to the
+  start of the response;
+* a transport failure is recorded on the report; a checksum mismatch, an
+  unusable destination or a file name that would escape the destination raises
+  `DownloadError`;
+* `progress` receives a `DownloadProgress` when a file starts, after each
+  chunk, and when it finishes. The library never prints, so this is the only
+  way to observe a transfer from inside the library.
+
+### `DownloadReport`, `DownloadedFile`, `DownloadProgress`
+
+* `DownloadReport`: `item_id`, `title`, `root` (absolute destination), `files`,
+  plus `saved`, `skipped`, `failed`, `bytes_written`, `ok`, iteration over
+  `files` and `to_dict()`.
+* `DownloadedFile`: `filename` (relative), `path` (absolute, `""` when nothing
+  was written), `size_bytes`, `status`, `url`, `status_code`, `verified`,
+  `error`, plus `ok` and `to_dict()`.
+* `DownloadProgress`: `filename`, `bytes_written`, `total_bytes`, `status`
+  (`None` while running), plus `fraction` and `to_dict()`.
+* `DownloadStatus`: `SAVED`, `SKIPPED`, `FAILED`.
+
+`humblebundle.download.select_files(manifest, *, files=None, torrent=False)` is
+the selection rule on its own: it matches a filename or a format label
+case-insensitively and raises `DownloadError` when nothing matched.
+
 ## Functions
 
 | Function | Purpose |
@@ -408,6 +465,7 @@ locally.
 | `library(**options)` | same, for one page of the library |
 | `library_item(item_or_id)` | same, for one owned item with its keys and files |
 | `download_manifest(item_or_id, **options)` | same, for the signed download URLs |
+| `download(item_or_id, destination, **options)` | same, for writing an item's files to disk |
 | `orders(sort=None, *, page=1)` | same, for the order history |
 | `order(order_number_or_id)` | same, for one order |
 | `wishlist()` | same; always raises `WishlistUnavailableError` |
@@ -438,6 +496,8 @@ HumbleBundleError
 │   └── OrderNotFoundError         no order on the account has that number or id
 ├── AgeVerificationError  age gate could not be answered
 ├── WishlistUnavailableError  the wishlist is switched off site-wide
+├── DownloadError  a file could not be written, or the request made no sense
+│   └── ChecksumMismatchError  the bytes did not match the published checksum
 └── AuthenticationError   sign-in or session rejected
     ├── InvalidCredentialsError  the e-mail/password pair was refused
     ├── ProviderSignInRequiredError  the account has no password (use a cookie)

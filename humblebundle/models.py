@@ -48,6 +48,10 @@ __all__ = [
     "CriticReview",
     "DownloadFile",
     "DownloadManifest",
+    "DownloadProgress",
+    "DownloadReport",
+    "DownloadStatus",
+    "DownloadedFile",
     "HumbleChoice",
     "Library",
     "LibraryDownload",
@@ -3012,6 +3016,203 @@ class DownloadManifest:
         return data
 
 
+class DownloadStatus(str, Enum):
+    """How writing one file ended.
+
+    A download never aborts because one file failed, so the status is the only
+    way to tell a saved file from a skipped one and from a failure that should
+    be retried later::
+
+        >>> report = client.download(item, "./library")   # doctest: +SKIP
+        >>> [entry.status.value for entry in report.files]  # doctest: +SKIP
+        ['saved', 'skipped']
+    """
+
+    SAVED = "saved"
+    SKIPPED = "skipped"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
+class DownloadProgress:
+    """A snapshot of one file's transfer, handed to a progress callback.
+
+    The callback is called once when a file starts (``bytes_written == 0``),
+    after each chunk, and once when it finishes, so a caller can render a bar or
+    log a line without knowing anything about the transport::
+
+        def show(event: DownloadProgress) -> None:
+            print(event.filename, event.bytes_written, event.total_bytes)
+
+    Attributes:
+        filename: Path of the file relative to the destination root.
+        bytes_written: Bytes received so far.
+        total_bytes: Expected size, when the server or the manifest published one.
+        status: The outcome once the file is done; ``None`` while it is running.
+    """
+
+    filename: str = field(metadata={"doc": "Path of the file relative to the root."})
+    bytes_written: int = field(default=0, metadata={"doc": "Bytes received so far."})
+    total_bytes: int | None = field(
+        default=None, metadata={"doc": "Expected size in bytes, when known."}
+    )
+    status: DownloadStatus | None = field(
+        default=None, metadata={"doc": "Outcome, or None while transferring."}
+    )
+
+    @property
+    def fraction(self) -> float | None:
+        """Progress from ``0.0`` to ``1.0``, or ``None`` when the size is unknown."""
+        if not self.total_bytes:
+            return None
+        return min(1.0, self.bytes_written / self.total_bytes)
+
+    def __repr__(self) -> str:
+        return f"DownloadProgress({self.filename!r}, {self.bytes_written}/{self.total_bytes})"
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the event as a JSON-serialisable dictionary."""
+        return _jsonable(
+            {
+                "filename": self.filename,
+                "bytes_written": self.bytes_written,
+                "total_bytes": self.total_bytes,
+                "status": self.status,
+            }
+        )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
+class DownloadedFile:
+    """One file a :class:`humblebundle.DownloadReport` accounts for.
+
+    Attributes:
+        filename: Path of the file relative to the destination root.
+        path: Absolute path on disk, or ``""`` when nothing was written.
+        size_bytes: Bytes on disk after the attempt.
+        status: Whether the file was saved, skipped or failed.
+        url: Signed URL the file was fetched from.
+        status_code: HTTP status of the failure, when the server answered.
+        verified: Whether a published checksum was checked and matched.
+        error: The failure message, for a ``FAILED`` entry.
+    """
+
+    filename: str = field(metadata={"doc": "Path relative to the destination root."})
+    path: str = field(default="", metadata={"doc": "Absolute path on disk, or empty."})
+    size_bytes: int = field(default=0, metadata={"doc": "Bytes on disk."})
+    status: DownloadStatus = field(
+        default=DownloadStatus.SAVED, metadata={"doc": "Outcome of the attempt."}
+    )
+    url: str | None = field(default=None, metadata={"doc": "Signed URL used."})
+    status_code: int | None = field(
+        default=None, metadata={"doc": "HTTP status of a failure, when known."}
+    )
+    verified: bool = field(default=False, metadata={"doc": "Whether a published checksum matched."})
+    error: str | None = field(default=None, metadata={"doc": "Failure message."})
+
+    @property
+    def ok(self) -> bool:
+        """Whether the file is on disk (saved or already present)."""
+        return self.status is not DownloadStatus.FAILED
+
+    def __repr__(self) -> str:
+        return f"DownloadedFile({self.filename!r}, {self.status.value})"
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the file as a JSON-serialisable dictionary."""
+        return _jsonable(
+            {
+                "filename": self.filename,
+                "path": self.path,
+                "size_bytes": self.size_bytes,
+                "status": self.status,
+                "url": self.url,
+                "status_code": self.status_code,
+                "verified": self.verified,
+                "error": self.error,
+            }
+        )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
+class DownloadReport:
+    """What a download of one item's manifest actually did.
+
+    A failure is recorded per file rather than raised, so a caller can save what
+    worked and retry only :attr:`failed`::
+
+        report = client.download(item, "./library")
+        print(report.saved, report.failed)
+
+    Attributes:
+        item_id: Id of the library item the files belong to.
+        title: Title of the library item.
+        root: Absolute path of the destination directory.
+        files: One :class:`DownloadedFile` per manifest file considered.
+    """
+
+    item_id: str = field(metadata={"doc": "Id of the library item."})
+    title: str | None = field(default=None, metadata={"doc": "Title of the item."})
+    root: str = field(default="", metadata={"doc": "Absolute destination directory."})
+    files: tuple[DownloadedFile, ...] = field(
+        default_factory=tuple, metadata={"doc": "One record per file."}
+    )
+
+    def __iter__(self) -> Iterator[DownloadedFile]:
+        return iter(self.files)
+
+    def __len__(self) -> int:
+        return len(self.files)
+
+    def __getitem__(self, index: int) -> DownloadedFile:
+        return self.files[index]
+
+    def __repr__(self) -> str:
+        return (
+            f"DownloadReport({(self.title or self.item_id)!r}, "
+            f"{len(self.saved)} saved, {len(self.failed)} failed)"
+        )
+
+    @property
+    def saved(self) -> tuple[DownloadedFile, ...]:
+        """The files this call wrote."""
+        return tuple(entry for entry in self.files if entry.status is DownloadStatus.SAVED)
+
+    @property
+    def skipped(self) -> tuple[DownloadedFile, ...]:
+        """The files that were already on disk."""
+        return tuple(entry for entry in self.files if entry.status is DownloadStatus.SKIPPED)
+
+    @property
+    def failed(self) -> tuple[DownloadedFile, ...]:
+        """The files that could not be written."""
+        return tuple(entry for entry in self.files if entry.status is DownloadStatus.FAILED)
+
+    @property
+    def bytes_written(self) -> int:
+        """Bytes written by this call."""
+        return sum(entry.size_bytes for entry in self.saved)
+
+    @property
+    def ok(self) -> bool:
+        """Whether every file is on disk."""
+        return not self.failed
+
+    def to_dict(self, *, include_raw: bool = False) -> dict[str, Any]:
+        """Return the report as a JSON-serialisable dictionary.
+
+        Args:
+            include_raw: Accepted for signature parity with the other models;
+                a report has no raw payload, so it changes nothing.
+        """
+        return {
+            "item_id": self.item_id,
+            "title": self.title,
+            "root": self.root,
+            "files": [entry.to_dict() for entry in self.files],
+        }
+
+
 @dataclass(frozen=True, slots=True, kw_only=True, repr=False)
 class Wallet(Product):
     """The store credit balance of the signed-in account.
@@ -3535,6 +3736,9 @@ def describe_models() -> dict[str, Any]:
             "CriticReview": describe(CriticReview),
             "DownloadFile": describe(DownloadFile),
             "DownloadManifest": describe(DownloadManifest),
+            "DownloadProgress": describe(DownloadProgress),
+            "DownloadReport": describe(DownloadReport),
+            "DownloadedFile": describe(DownloadedFile),
             "HumbleChoice": describe(HumbleChoice),
             "Library": describe(Library),
             "LibraryDownload": describe(LibraryDownload),
