@@ -105,6 +105,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **`bundles list` works on Python 3.10 again.** A `choices`-constrained
+  `nargs="*"` positional made argparse check the empty list it produces when no
+  category is named and exit `2` with `invalid choice: []`; the categories are
+  now validated by an action that skips the empty case and keeps the same
+  message for a typo.
 - **An interrupted download no longer leaves a truncated file called
   `Archive.zip`.** The bytes go to `Archive.zip.part` and are moved into place
   with `os.replace` once complete and checksummed, so the next run cannot mistake

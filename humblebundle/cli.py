@@ -183,6 +183,32 @@ def _order_sort(text: str) -> str:
         raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
+class _CategoryAction(argparse.Action):
+    """Store the ``bundles list`` feeds, validating them by hand.
+
+    ``choices`` cannot be used with ``nargs="*"``: Python 3.10 checks the empty
+    list that ``bundles list`` passes when no feed is named and fails with
+    ``invalid choice: []``. The same check, with the same message, is made here
+    so a typo still exits with argparse's usage status on every version.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        for value in values:
+            if value not in _CATEGORY_CHOICES:
+                expected = ", ".join(repr(choice) for choice in _CATEGORY_CHOICES)
+                parser.error(
+                    f"argument {self.metavar or self.dest.upper()}: "
+                    f"invalid choice: {value!r} (choose from {expected})"
+                )
+        setattr(namespace, self.dest, values)
+
+
 #: Output formats accepted by ``-o/--output``.
 _OUTPUT_FORMATS = ("table", "json", "jsonl", "tsv")
 
@@ -377,7 +403,7 @@ def _add_bundles(subparsers: Any, common: argparse.ArgumentParser) -> argparse.A
     listing.add_argument(
         "categories",
         nargs="*",
-        choices=_CATEGORY_CHOICES,
+        action=_CategoryAction,
         metavar="CATEGORY",
         help="feed to read: games (default), books, software, bundles, all",
     )
