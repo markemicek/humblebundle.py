@@ -78,6 +78,7 @@ from .models import (
     HumbleChoice,
     Library,
     LibraryItem,
+    LibraryKind,
     LibrarySort,
     Money,
     Order,
@@ -556,9 +557,13 @@ def _add_library(subparsers: Any, common: argparse.ArgumentParser) -> argparse.A
     )
     listing.add_argument(
         "--kind",
-        choices=("all", "purchase", "bundle"),
-        default="all",
-        help="only individual purchases, or only bundle entries (default: all)",
+        choices=("both", "all", "purchased", "purchase", "bundle", "bundles"),
+        default=None,
+        metavar="KIND",
+        help=(
+            "which entries to list: both (default; purchases and bundles), "
+            "purchased (individual products), or bundle (bundle entries)"
+        ),
     )
     listing.add_argument(
         "--from-bundle",
@@ -860,6 +865,7 @@ def _library_list(args: argparse.Namespace, client: HumbleBundleClient) -> Any:
         query=args.query or "",
         hide_revealed=args.hide_revealed,
         hide_expired=args.hide_expired,
+        kind=args.kind,
     )
     if args.from_bundle:
         library = _library_members(
@@ -966,7 +972,7 @@ def _library_members(
     """
     labels = _bundle_labels(library, bundle)
 
-    searched = client.library(query=bundle, per_page=_BUNDLE_PAGE_SIZE, sort=sort)
+    searched = client.library(query=bundle, per_page=_BUNDLE_PAGE_SIZE, sort=sort, kind="purchased")
     members = _members_of(searched, labels)
     if members:
         return _with_entries(searched, members)
@@ -986,6 +992,7 @@ def _library_members(
             query=query,
             hide_revealed=hide_revealed,
             hide_expired=hide_expired,
+            kind="purchased",
         )
         walked += 1
 
@@ -1037,18 +1044,27 @@ def _with_entries(library: Any, entries: Mapping[str, Any]) -> Any:
     )
 
 
-def _select_kind(products: Any, *, kind: str) -> Any:
+def _select_kind(products: Any, *, kind: Any) -> Any:
     """Apply ``--kind`` to a ``Library`` listing.
 
-    A bundle purchase lists the bundle itself and each of its products as
-    ordinary entries, so ``--kind`` answers "only my purchases" or "only my
-    bundles". ``all`` (the default) leaves the listing alone.
+    The client already returns only the requested kind, so this keeps a custom
+    ``client`` (or a library built by hand) consistent with the flag. A bundle
+    purchase lists the bundle itself and each of its products as ordinary
+    entries, so ``--kind`` answers "only my purchases" or "only my bundles".
+    ``both`` -- the default, also spelled ``all`` -- leaves the listing alone.
     """
-    if kind == "all" or not isinstance(products, Library):
+    if not isinstance(products, Library):
         return products
-    wanted = kind == "bundle"
+    wanted = LibraryKind.coerce(kind)
+    if wanted is LibraryKind.BOTH:
+        return products
     return _with_entries(
-        products, {key: item for key, item in products.items() if item.is_bundle is wanted}
+        products,
+        {
+            key: item
+            for key, item in products.items()
+            if item.is_bundle is (wanted is LibraryKind.BUNDLE)
+        },
     )
 
 
@@ -1952,7 +1968,8 @@ def _session_banner() -> None:
     _write("  store list [PATH] [--section X]               (a store page)")
     _write("  store search QUERY [--sort ORDER] [--page 2]  (a store search)")
     _write("  store show hades                              (one product's detail)")
-    _write("  library list [--query X] [--kind purchase]    (your purchases and bundles)")
+    _write("  library list [--query X] [--kind both|purchased|bundle]")
+    _write("                                                (your library entries)")
     _write("  library list --from-bundle BUNDLE             (what a bundle gave you)")
     _write("  library show ITEM [--reveal]                  (its keys and files)")
     _write("  library download ITEM --to DIR                (saves the files)")

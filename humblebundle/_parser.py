@@ -45,6 +45,7 @@ __all__ = [
     "is_age_gate",
     "library_block",
     "library_item_block",
+    "library_page_block",
     "load_rows",
     "looks_like_order_list",
     "order_view",
@@ -605,6 +606,29 @@ def library_block(rows: Rows) -> Mapping[str, Any]:
         ),
         scoring=lambda node: len(node["results"]),
         description="library listing",
+    )
+
+
+def library_page_block(rows: Rows) -> Mapping[str, Any] | None:
+    """Return the block that carries the library page's own lists.
+
+    The library page renders its *Bundles* tab from the page payload rather
+    than from the filter action: the props of the library view hold
+    ``bundleItems`` (every bundle the account bought) and, when the account can
+    see it, ``vaultItems``. The *Purchased* tab is the paginated action
+    response, which :func:`library_block` handles.
+
+    Args:
+        rows: Rows returned by :func:`rows_from_flight` for ``home/library``.
+
+    Returns:
+        The block with ``bundleItems`` (and ``vaultItems``/``vaultTabVisible``),
+        or ``None`` when the page carries no such block (for example when the
+        account is not signed in, or the site changes its shape).
+    """
+    return find_dict(
+        rows,
+        lambda node: isinstance(node.get("bundleItems"), list) and "vaultTabVisible" in node,
     )
 
 

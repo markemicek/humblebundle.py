@@ -22,7 +22,7 @@ from humblebundle import (
     # account (needs a signed-in session)
     Wallet, Account, Library, LibraryItem, LibraryKey, LibraryDownload,
     DownloadFile, DownloadManifest, OrderHistory, Order, OrderItem,
-    LibrarySort, OrderSort,
+    LibraryKind, LibrarySort, OrderSort,
     DownloadReport, DownloadedFile, DownloadProgress, DownloadStatus,
     HumbleBundleError, FetchError, RateLimitError, PageDataError,
     BundleNotFoundError, StoreProductNotFoundError, AgeVerificationError,
@@ -38,7 +38,7 @@ from humblebundle import (
     configure_logging, silence, describe_models,
     bundles, bundle, items, choices,            # module-level convenience functions
     store, store_product, store_search,
-    wallet, account, library, library_item,     # account convenience functions
+    wallet, account, library, library_bundles, library_item,     # account convenience functions
     download_manifest, download, orders, order, wishlist,
     # downloading (the only code that writes bytes)
     Downloader, DownloadReport, DownloadedFile, DownloadProgress, DownloadStatus,
@@ -74,8 +74,13 @@ account = client.account()         # Account(email=..., country=..., wallet=...)
 
 lib   = client.library(page=1, per_page=100, sort="a-to-z", query="soundtrack")
 # Library: Mapping[str, LibraryItem], .total, .pages, .titles, .next_page()
+# .kind ("both"|"purchased"|"bundle"), .bundles (the bundle entries of the page)
+whole = client.library(kind="bundle")        # only the bundles the account bought
+buyer = client.library(kind="purchased")     # only the individual products
+both  = client.library()                     # default: purchases on this page + bundles
 item  = client.library_item("01234567-0000-4000-8000-000000000000")
-# LibraryItem: .product_keys, .downloads, .files, .has_keys, .has_downloads, .is_bundle
+# LibraryItem: .product_keys, .downloads, .files, .has_keys, .has_downloads,
+#              .is_bundle (a bundle entry), .is_group (an entitlement-group row)
 
 manifest = client.download_manifest(item)     # DownloadManifest: signed URLs, NO I/O
 for f in manifest.files:
@@ -128,7 +133,9 @@ client.account() -> Account
 client.library(
     *, page: int = 1, per_page: int = 100, sort: LibrarySort | str | None = None,
     query: str = "", hide_revealed: bool = False, hide_expired: bool = False,
+    kind: LibraryKind | str | None = None,
 ) -> Library
+client.library_bundles(*, refresh: bool = False) -> tuple[LibraryItem, ...]
 client.library_item(item_or_id: LibraryItem | str) -> LibraryItem
 client.download_manifest(
     item_or_id: LibraryItem | str, *,
@@ -463,11 +470,14 @@ site (`""` for relevance, which is omitted from the request).
 #### `Library` (a `Mapping[str, LibraryItem]`)
 
 `query: str`, `page: int`, `pages: int`, `total: int`, `per_page: int`,
-`sort: str|None`, `entries: ProductCollection[LibraryItem]`, `url`, `raw`.
+`sort: str|None`, `kind: str|None` (the `LibraryKind` value of the request:
+`"both"`, `"purchased"` or `"bundle"`), `entries: ProductCollection[LibraryItem]`,
+`bundles: tuple[LibraryItem, ...]` (the bundle entries listed alongside the page,
+whatever `kind` was), `url`, `raw`.
 Methods/properties: `.first`, `.titles`, `.has_next`, `.has_previous`,
 `.next_page()`, `.previous_page()` (both raise `ValueError` at the edge),
 `.search(query)`, and `to_dict(include_raw=False)` →
-`{"query", "page", "pages", "total", "per_page", "sort", "items"}`.
+`{"query", "page", "pages", "total", "per_page", "sort", "kind", "items"}`.
 
 #### `LibraryItem` (subclass of `Product`)
 
@@ -477,15 +487,21 @@ Methods/properties: `.first`, `.titles`, `.has_next`, `.has_previous`,
 `release_date`, `choice_date`, `preorder`, `product_keys: tuple[LibraryKey, ...]`,
 `downloads: tuple[LibraryDownload, ...]`, `library_url`, `raw`.
 
-Extra: `.is_bundle` (the entry *is* a bundle: `content_type == "bundle"`),
+Extra: `.is_bundle` (the entry *is* a bundle: an `entitlement-group` row, or
+`content_type == "bundle"`), `.is_group` (`item_type == "entitlement-group"`),
 `.has_keys`, `.has_downloads`, `.files` (every `DownloadFile`), `.platforms`,
 `.download(platform=None)`, `.redeemable_keys()`.
-`to_dict()` adds `is_bundle`, `has_keys` and `has_downloads`.
+`to_dict()` adds `is_bundle`, `is_group`, `has_keys` and `has_downloads`.
 
 Buying a bundle yields two kinds of entry: the bundle itself, and every product
 it contains as an ordinary item whose `subtitle` names the bundle. So
 `[i for i in library.values() if "Bundle Name" in (i.subtitle or "")]` answers
 "what did that bundle give me" without a second request.
+
+The bundle entries themselves are a separate, unpaginated list on the site. They
+are returned by `library(kind="bundle")` (and by `library_bundles()` on its own),
+which is why filtering to `kind="bundle"` never page-walks: there is only one
+page of bundles.
 
 #### `LibraryKey`
 
@@ -549,14 +565,18 @@ included), `subtotal`, `tax_total`, `taxes: tuple[tuple[str, Money], ...]`,
 `quantity`, `price: Money|None` (unit), `total_price: Money|None` (line),
 `product_slug`, `product_id`, `category`, `store_url`, `raw`.
 
-#### `LibrarySort` / `OrderSort` (a `str` enum)
+#### `LibraryKind` / `LibrarySort` / `OrderSort` (a `str` enum)
 
+`LibraryKind`: `BOTH = "both"` (the default entry kind), `PURCHASED = "purchased"`,
+`BUNDLE = "bundle"`.
 `LibrarySort`: `MOST_RECENT = "mostRecent"`, `TITLE_A_TO_Z = "aToZ"`,
 `TITLE_Z_TO_A = "zToA"`.
 `OrderSort`: `NEWEST = "newest"`, `OLDEST = "oldest"`, `TOTAL`, `STATUS`,
 `NUMBER`.
-Both have `.coerce(value)` accepting the enum, its values, aliases (`"a-z"`,
-`"title"`, `"date"`, `"price"`, `"order-number"`, ...) and `None`.
+All have `.coerce(value)` accepting the enum, its values, aliases (`"a-z"`,
+`"title"`, `"date"`, `"price"`, `"order-number"`, `"purchases"`, `"bundles"`,
+`"none"`, ...) and `None` (the default; `LibraryKind.coerce(None)` is `BOTH`, so
+a filter nobody asked for is never applied).
 
 ## JSON
 
@@ -619,7 +639,8 @@ humblebundle --version | -v/--verbose | --timeout SECONDS
   Search options belong to `store search`, so an option can never be silently
   ignored for being in the wrong place.
 * `library list --kind purchase` keeps individual purchases, `--kind bundle`
-  keeps bundle entries, `--kind all` (the default) keeps everything.
+  keeps bundle entries, `--kind both`/`--kind all`/`--kind none` (the default)
+  keeps everything. Omit `--kind` and nothing is filtered.
   `--from-bundle BUNDLE` lists the entries whose `subtitle` names that bundle —
   that is how you see what a bundle gave you.
 * `library show ITEM` opens one item; add `--reveal` for key material.
@@ -754,7 +775,7 @@ humblebundle/
                  Store, StoreSearch, StoreProduct, StoreProductDetail,
                  StoreSort, Wallet, Account, Library, LibraryItem, LibraryKey,
                  LibraryDownload, DownloadFile, DownloadManifest, OrderHistory,
-                 Order, OrderItem, LibrarySort, OrderSort, describe_models
+                 Order, OrderItem, LibraryKind, LibrarySort, OrderSort, describe_models
   get.py         module-level helpers on a per-thread default client
   cli.py         argparse CLI (also `python -m humblebundle`)
   logger.py      configure_logging / silence / get_logger

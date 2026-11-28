@@ -36,6 +36,7 @@ from .models import (
     HumbleChoice,
     Library,
     LibraryItem,
+    LibraryKind,
     LibrarySort,
     Order,
     OrderHistory,
@@ -58,6 +59,7 @@ __all__ = [
     "download_manifest",
     "items",
     "library",
+    "library_bundles",
     "library_item",
     "order",
     "orders",
@@ -189,6 +191,7 @@ def library(
     query: str = "",
     hide_revealed: bool = False,
     hide_expired: bool = False,
+    kind: LibraryKind | str | None = None,
 ) -> Library:
     """Return one page of the library. See :meth:`HumbleBundleClient.library`."""
     return default_client().library(
@@ -198,7 +201,13 @@ def library(
         query=query,
         hide_revealed=hide_revealed,
         hide_expired=hide_expired,
+        kind=kind,
     )
+
+
+def library_bundles() -> tuple[LibraryItem, ...]:
+    """Return the bundle entries. See :meth:`HumbleBundleClient.library_bundles`."""
+    return default_client().library_bundles()
 
 
 def library_item(item_or_id: LibraryItem | str) -> LibraryItem:

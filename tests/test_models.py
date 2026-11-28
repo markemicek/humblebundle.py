@@ -14,6 +14,7 @@ from humblebundle import (
     Category,
     ChoiceGame,
     HumbleChoice,
+    LibraryKind,
     Money,
     ProductCollection,
     Tier,
@@ -58,6 +59,20 @@ def test_category_coerce() -> None:
 
     with pytest.raises(ValueError, match="unknown bundle category"):
         Category.coerce("movies")
+
+
+def test_library_kind_coerce() -> None:
+    """The default is everything, and both spellings of a kind are accepted."""
+    assert LibraryKind.coerce(None) is LibraryKind.BOTH
+    assert LibraryKind.coerce("") is LibraryKind.BOTH
+    assert LibraryKind.coerce("none") is LibraryKind.BOTH
+    assert LibraryKind.coerce("all") is LibraryKind.BOTH
+    assert LibraryKind.coerce("purchases") is LibraryKind.PURCHASED
+    assert LibraryKind.coerce("BUNDLES") is LibraryKind.BUNDLE
+    assert LibraryKind.coerce(LibraryKind.BUNDLE) is LibraryKind.BUNDLE
+
+    with pytest.raises(ValueError, match="unknown library kind"):
+        LibraryKind.coerce("by-vibes")
 
 
 def test_product_mapping_protocol() -> None:

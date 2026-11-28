@@ -155,6 +155,18 @@ sorting are a POST to the action the page publishes. Discover the id from the
 page's JavaScript chunks, cache it per client, and allow an override through
 `actions=`. Do not hard-code an id at a call site.
 
+**The library is two lists, in two different places.** *Purchased* is the
+paginated, searchable server action above. *Bundles* is not a filter of it: the
+bundles the account bought are props of the `UserLibrary` server component in
+the `home/library` page payload (`bundleItems`), found by
+`_parser.library_page_block()`. That tab is neither paginated nor searchable, so
+bundle titles are matched locally. `library(kind=...)` decides which of the two
+is fetched (`LibraryKind`), and `both` — the default — merges the bundle entries
+into page 1 and counts them in `total`. Never gate bundle entries on the listing
+action: that is what made `--kind bundle` return nothing. Bundle detail pages
+live at `home/library/<id>`; `home/library/content/<id>` answers 200 there but
+carries no `userLibraryItem`.
+
 **Download ids are three different values.** A listing row's `id` is the
 library item id (also the `/home/library/content/<id>` route id). The detail
 page's `userLibraryItem.id` is the product id and does not resolve as a route.

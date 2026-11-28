@@ -296,6 +296,7 @@ def test_library_passes_its_options(monkeypatch: pytest.MonkeyPatch) -> None:
                 "query": "winter",
                 "hide_revealed": True,
                 "hide_expired": True,
+                "kind": None,
             },
         )
     ]
@@ -416,6 +417,7 @@ def test_library_from_bundle_lists_what_a_bundle_gave_you(
             "query": "",
             "hide_revealed": False,
             "hide_expired": False,
+            "kind": None,
         },
     )
     assert client.calls[1][1]["query"] == "Covert Operations"

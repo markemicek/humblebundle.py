@@ -22,6 +22,8 @@ from humblebundle import (
     HumbleBundleError,
     Library,
     LibraryItem,
+    LibraryItemNotFoundError,
+    LibraryKind,
     LibrarySort,
     Order,
     OrderHistory,
@@ -43,6 +45,8 @@ ACTIONS = {
 
 ITEM_ID = "0b6e5a5c-6d3f-4a4e-9d3c-47f0b8c1e6a2"
 CONTENT_ID = "d7f4c0b2-1f9a-4a44-9f5e-2c1d3e4f5a6b"
+#: Id of one entry of the library page's ``bundleItems`` list.
+BUNDLE_ID = "b1a2c3d4-0e5f-4a6b-8c7d-9e0f1a2b3c4d"
 #: The live detail page names the *product*, not the library item, in its payload.
 PRODUCT_ID = "9a1f0b7c-2d3e-4f50-8a6b-7c8d9e0f1a2b"
 
@@ -92,6 +96,34 @@ def library_block(rows: list[dict[str, Any]], *, page: int = 1, pages: int = 1) 
         "results": rows,
         "success": True,
     }
+
+
+def bundle_row(
+    item_id: str = BUNDLE_ID,
+    title: str = "Humble LEGO Built To Bundle",
+    *,
+    item_type: str = "content-entitlement",
+    content_type: str = "bundle",
+) -> dict[str, Any]:
+    """Build one entry of the library page's ``bundleItems`` list."""
+    row = library_row(item_id=item_id, title=title, content_type=content_type)
+    row["itemType"] = item_type
+    row["subTitle"] = None
+    return row
+
+
+def bundle_page(*rows: dict[str, Any], vault_visible: bool = False) -> str:
+    """Build the library page payload that carries the Bundles tab."""
+    return make_page(
+        [
+            {
+                "bundleItems": list(rows),
+                "vaultItems": [],
+                "vaultTabVisible": vault_visible,
+                "membershipState": None,
+            }
+        ]
+    )
 
 
 def key_entry(material: str = "SECRET-123", *, redeemable: bool = True) -> dict[str, Any]:
@@ -583,6 +615,122 @@ def test_library_reports_a_rejected_request() -> None:
         HumbleBundleClient(source=source, actions=ACTIONS).library()
 
 
+def test_library_kind_bundle_reads_the_page_payload() -> None:
+    """The Bundles tab is part of the page payload, not of the filter action."""
+    source = LibrarySource(
+        library_block([library_row()]),
+        {"home/library": bundle_page(bundle_row())},
+    )
+
+    library = signed_client(source).library(kind="bundle")
+
+    assert list(library.titles.values()) == ["Humble LEGO Built To Bundle"]
+    assert library.kind == LibraryKind.BUNDLE.value
+    assert library.page == 1 and library.pages == 1
+    assert library.total == 1
+    assert library.entries[BUNDLE_ID].is_bundle is True
+    assert [entry.key for entry in library.bundles] == [BUNDLE_ID]
+    # The listing action is only for purchases, so it is never called.
+    assert source.posts == []
+
+
+def test_library_kind_purchased_never_reads_the_page() -> None:
+    """Asking for purchases only costs the one action request."""
+    source = LibrarySource(library_block([library_row()]), {})
+
+    library = signed_client(source).library(kind="purchased")
+
+    assert list(library.titles) == [ITEM_ID]
+    assert library.kind == LibraryKind.PURCHASED.value
+    assert library.bundles == ()
+    assert source.calls == ["home/library"]
+
+
+def test_library_kind_both_adds_the_bundles_to_the_listing() -> None:
+    """The default lists purchases and bundles together."""
+    source = LibrarySource(
+        library_block([library_row()], pages=3),
+        {"home/library": bundle_page(bundle_row())},
+    )
+
+    library = signed_client(source).library()
+
+    assert library.kind == LibraryKind.BOTH.value
+    assert set(library.titles) == {ITEM_ID, BUNDLE_ID}
+    assert library.total == 129
+    assert [entry.key for entry in library.bundles] == [BUNDLE_ID]
+
+
+def test_library_kind_both_lists_bundles_on_the_first_page_only() -> None:
+    """Bundles are not paged by the site, so later pages hold purchases."""
+    source = LibrarySource(
+        library_block([library_row()], page=2, pages=3),
+        {"home/library": bundle_page(bundle_row())},
+    )
+
+    library = signed_client(source).library(page=2)
+
+    assert set(library.titles) == {ITEM_ID}
+    assert library.total == 129
+    assert library.bundles[0].key == BUNDLE_ID
+
+
+def test_library_kind_bundle_matches_the_query_locally() -> None:
+    """The site has no search box on the Bundles tab, so the query is applied here."""
+    other = bundle_row(item_id="e5f6a7b8-0000-4000-8000-000000000002", title="Covert Bundle")
+    source = LibrarySource(
+        library_block([]),
+        {"home/library": bundle_page(bundle_row(), other)},
+    )
+
+    library = signed_client(source).library(kind="bundle", query="lego")
+
+    assert list(library.titles.values()) == ["Humble LEGO Built To Bundle"]
+
+
+def test_library_bundles_is_cached_between_calls() -> None:
+    """The page payload is read once per client unless a refresh is asked for."""
+    source = LibrarySource(library_block([]), {"home/library": bundle_page(bundle_row())})
+    client = signed_client(source)
+
+    first = client.library_bundles()
+    second = client.library_bundles()
+
+    assert first == second
+    assert source.calls == ["home/library"]
+    assert len(client.library_bundles(refresh=True)) == 1
+    assert source.calls == ["home/library", "home/library"]
+
+
+def test_library_bundles_is_empty_when_the_page_lists_none() -> None:
+    """An account without bundles, or a page without the block, gets nothing."""
+    source = LibrarySource(library_block([]), {"home/library": make_page([{"nav": "library"}])})
+
+    assert signed_client(source).library_bundles() == ()
+
+
+def test_library_rejects_an_unknown_kind() -> None:
+    """A typo in ``kind`` fails before any request is made."""
+    source = LibrarySource(library_block([]), {"home/library": make_page([])})
+
+    with pytest.raises(ValueError, match="library kind"):
+        signed_client(source).library(kind="by-vibes")
+
+    assert source.calls == []
+
+
+def test_entitlement_group_rows_count_as_bundles() -> None:
+    """A group row groups other entries, so it is a bundle entry too."""
+    row = bundle_row("gr1", "Group Row", item_type="entitlement-group", content_type="steam")
+
+    item = LibraryItem.from_payload(row)
+
+    assert item is not None
+    assert item.is_group is True
+    assert item.is_bundle is True
+    assert item.to_dict()["is_group"] is True
+
+
 # -- action discovery ------------------------------------------------------
 
 
@@ -654,6 +802,40 @@ def test_library_item_keeps_the_id_its_page_was_fetched_with() -> None:
     assert item.key == ITEM_ID
     assert item.library_url is not None
     assert item.library_url.endswith("/home/library/content/" + ITEM_ID)
+
+
+def test_library_item_reads_a_bundle_from_its_own_route() -> None:
+    """Bundle entries are served from ``home/library/<id>``, not ``.../content``."""
+    source = AccountSource(
+        {
+            "home/library/content/" + BUNDLE_ID: make_page([{"showDisclaimer": False}]),
+            "home/library/" + BUNDLE_ID: item_page(bundle_row()),
+        },
+        {},
+    )
+
+    item = signed_client(source).library_item(BUNDLE_ID)
+
+    assert item.key == BUNDLE_ID
+    assert item.is_bundle is True
+    assert source.calls == [
+        "home/library/content/" + BUNDLE_ID,
+        "home/library/" + BUNDLE_ID,
+    ]
+
+
+def test_library_item_explains_when_neither_route_has_the_item() -> None:
+    """Both routes are tried before the item is reported as missing."""
+    source = AccountSource(
+        {
+            "home/library/content/" + BUNDLE_ID: make_page([{"showDisclaimer": False}]),
+            "home/library/" + BUNDLE_ID: make_page([{"showDisclaimer": False}]),
+        },
+        {},
+    )
+
+    with pytest.raises(LibraryItemNotFoundError):
+        signed_client(source).library_item(BUNDLE_ID)
 
 
 def test_library_item_resolves_a_title() -> None:

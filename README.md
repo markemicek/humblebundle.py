@@ -33,6 +33,7 @@ Requires Python 3.10 or newer.
 | this month's Humble Choice | `client.choices()` |
 | the store catalogue, a search, or one product | `client.store()`, `client.store_search("witcher")`, `client.store_product("cult-of-the-lamb")` |
 | what you own, with keys and files | `client.library()`, `client.library_item(id)` |
+| only the bundles you bought | `client.library(kind="bundle")`, `client.library_bundles()` |
 | signed URLs for one owned item | `client.download_manifest(id)` |
 | those files written to disk | `client.download(id, "./library")` |
 | your order history and wallet balance | `client.orders()`, `client.wallet()`, `client.account()` |
@@ -183,10 +184,15 @@ print(detail.description_text[:200])
 **Your library and orders** (needs a session)
 
 ```python
-from humblebundle import LibrarySort, OrderSort
+from humblebundle import LibraryKind, LibrarySort, OrderSort
 
 library = client.library(sort=LibrarySort.TITLE_A_TO_Z, per_page=100)
 print(library.total, len(library.titles), library.has_next)
+
+# A bundle purchase gives you the bundle entry and each product it contains.
+only_bundles = client.library(kind=LibraryKind.BUNDLE)     # or kind="bundle"
+only_products = client.library(kind=LibraryKind.PURCHASED)
+print(len(only_bundles), len(client.library_bundles()))    # the whole bundles tab
 
 history = client.orders(sort=OrderSort.TOTAL)
 order = history.first

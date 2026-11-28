@@ -6,6 +6,40 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **`library(kind="bundle")` and `library list --kind bundle` returned an empty
+  library.** The kind filter was applied to the *purchases* listing only, so the
+  bundle entries it was meant to keep were never fetched. The site keeps the two
+  kinds in two different places: the Purchased tab is a paginated, searchable
+  server action, while the Bundles tab is rendered into the library page payload
+  and is neither paginated nor searchable. `library()` now reads the bundle list
+  from the page, filters it locally by `kind`, and merges it into page 1 for the
+  default `both`, so `library.total` still counts the whole library.
+
+### Added
+
+- **`LibraryKind`** (`BOTH`, `PURCHASED`, `BUNDLE`) with `coerce()`, accepting
+  `None`, `"all"`, `"none"`, `"purchases"`, `"bundles"` and the other spellings.
+  `None` means everything, so a filter nobody asked for is never applied.
+- **`library(kind=...)`** selects the entry kind, and async
+  `AsyncHumbleBundleClient.library(kind=...)` with it. Filtering to `"bundle"`
+  returns every bundle at once, because there is only one page of them.
+- **`HumbleBundleClient.library_bundles()`**, `humblebundle.library_bundles()`
+  and the async equivalent: the bundle entries of the library on their own, read
+  once and cached (`refresh=True` re-reads).
+- **`Library.kind`** records which entries the page holds, and **`Library.bundles`**
+  always holds the bundle entries that were listed alongside it.
+- **`LibraryItem.is_group`** distinguishes an `entitlement-group` row (a bundle
+  entry) from an ordinary product, and `is_bundle` now covers both that and
+  `content_type == "bundle"`. `to_dict()` adds `is_group` next to `is_bundle`.
+
+### Changed
+
+- **`library_item()` also tries `home/library/<id>`.** Bundle detail pages live
+  under that route rather than `home/library/content/<id>`, so a bundle id is now
+  opened instead of failing.
+
 ## [2.1.1] — 2026-11-25
 
 ### Changed

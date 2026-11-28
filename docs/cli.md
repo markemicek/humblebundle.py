@@ -321,13 +321,22 @@ List what you own, filtered and paged.
 | `--per-page N` | items per page, `1`–`500` (default `100`) |
 | `--hide-revealed` | hide items whose keys are already revealed |
 | `--hide-expired` | hide items whose keys have expired |
-| `--kind KIND` | `all` (default), `purchase` or `bundle` |
+| `--kind KIND` | `both` (default), `purchased` / `purchase`, or `bundle` / `bundles` |
 | `--from-bundle BUNDLE` | only the items that came from this bundle |
 
 A bundle purchase lists the products it contains as ordinary entries, each
 naming the bundle in its `subtitle`, and a bundle you bought as a whole also
 appears as an entry of its own. `--kind` chooses between those two kinds of
-entry; `all` is the default, because a filter you did not ask for is a bug.
+entry; `both` is the default, because a filter you did not ask for is a bug.
+`all` and `none` are accepted as spellings of `both`, so `--kind none` is a way
+to say "stop filtering" in a script that always passes the flag.
+
+The two kinds come from two different places on the site: purchases are a
+paginated, searchable server action, while the Bundles tab is rendered into the
+library page and is neither paginated nor searchable. So `--kind bundle` returns
+every bundle in one go (`--page` and `--query` still apply, but the site has only
+one page of bundles and its own copy is matched by title locally), and the
+default listing adds the bundles to page 1.
 
 `--from-bundle BUNDLE` takes the bundle's name (or part of it), its key, or a
 title the listing prints. It tries the site's own search first and then walks

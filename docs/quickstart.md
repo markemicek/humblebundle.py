@@ -297,6 +297,18 @@ for item in page.values():
     print(item.key, item.title, item.platforms)
 ```
 
+A bundle purchase puts two kinds of entry in the library: the bundle itself, and
+each product it contains (naming the bundle in `subtitle`). `kind` picks one of
+them, and leaving it out keeps both:
+
+```python
+bundles = client.library(kind="bundle")        # the bundles you bought
+products = client.library(kind="purchased")    # the individual products
+everything = client.library()                  # the default: both
+
+print(len(bundles), len(products), len(client.library_bundles()))
+```
+
 An item is either a key, a set of files, both, or a link to somewhere else:
 
 ```python

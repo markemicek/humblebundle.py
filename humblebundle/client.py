@@ -46,6 +46,7 @@ from ._parser import (
     is_age_gate,
     library_block,
     library_item_block,
+    library_page_block,
     order_view,
     orders_block,
     rows_from_flight,
@@ -90,6 +91,7 @@ from .models import (
     Library,
     LibraryDownload,
     LibraryItem,
+    LibraryKind,
     LibrarySort,
     Order,
     OrderHistory,
@@ -260,6 +262,24 @@ def _flatten(tiers: Iterable[Any]) -> ProductCollection[BundleItem]:
     return ProductCollection(items)
 
 
+def _matching_bundles(items: tuple[LibraryItem, ...], query: str) -> tuple[LibraryItem, ...]:
+    """Return the bundle entries whose title, subtitle or id contains ``query``.
+
+    The site's bundle list has no search box, so a query is matched locally to
+    keep ``library(kind="bundle", query=...)`` behaving like the purchased tab.
+    """
+    text = str(query or "").strip().casefold()
+    if not text:
+        return items
+    return tuple(
+        item
+        for item in items
+        if text in (item.title or "").casefold()
+        or text in (item.subtitle or "").casefold()
+        or text in (item.key or "").casefold()
+    )
+
+
 class HumbleBundleClient:
     """Read bundles, bundle contents and Humble Choice games.
 
@@ -332,6 +352,7 @@ class HumbleBundleClient:
         self._action_pages: set[str] = set()
         self._action_scripts: set[str] = set()
         self._auth = auth
+        self._bundles: tuple[LibraryItem, ...] | None = None
 
     # -- transport ---------------------------------------------------------
 
@@ -851,26 +872,43 @@ class HumbleBundleClient:
         query: str = "",
         hide_revealed: bool = False,
         hide_expired: bool = False,
+        kind: LibraryKind | str | None = None,
     ) -> Library:
         """Return one page of the signed-in account's library.
 
-        The library page filters and pages through a Next.js server action, so
-        the listing comes from a POST rather than the page HTML.
+        The library page keeps two lists, and ``kind`` chooses between them:
+
+        * **purchased** -- the individual products the account owns. The site
+          filters and pages this list through a Next.js server action, so it
+          comes from a POST rather than the page HTML.
+        * **bundle** -- the bundles the account bought. The site renders this
+          from the page payload and never pages it, so every bundle is
+          returned at once.
+        * **both** (the default) -- the requested page of purchases plus every
+          bundle. The site does not page bundles, so they are added to the
+          first page only; :attr:`humblebundle.Library.bundles` always holds
+          them.
 
         Args:
             page: Page number, starting at 1.
             per_page: Items per page, between 1 and 500.
             sort: Sort order, as a :class:`humblebundle.LibrarySort`, a value
                 such as ``"aToZ"``, or an alias such as ``"a-z"``.
-            query: Library search text. An empty string lists everything.
+            query: Library search text. An empty string lists everything. The
+                site searches titles for ``purchased``; bundle titles are
+                matched locally.
             hide_revealed: Leave out items whose keys have been revealed.
             hide_expired: Leave out expired items.
+            kind: Which entries to include: ``"both"`` (also ``None`` or
+                ``"none"``), ``"purchased"`` (individual products only) or
+                ``"bundle"`` (bundle entries only).
 
         Returns:
             A :class:`humblebundle.Library` for the requested page.
 
         Raises:
-            ValueError: If ``page``, ``per_page`` or ``sort`` is invalid.
+            ValueError: If ``page``, ``per_page``, ``sort`` or ``kind`` is
+                invalid.
             AuthenticationError: When the client has no signed-in session.
             PageDataError: When the action cannot be discovered or reports a
                 failure.
@@ -880,6 +918,9 @@ class HumbleBundleClient:
             >>> library = HumbleBundleClient(auth=auth).library(per_page=5)  # doctest: +SKIP
             >>> len(library), library.total                                 # doctest: +SKIP
             (5, 501)
+            >>> bundles = HumbleBundleClient(auth=auth).library(kind="bundle")  # doctest: +SKIP
+            >>> len(bundles)                                                    # doctest: +SKIP
+            45
         """
         self._require_session()
 
@@ -892,11 +933,35 @@ class HumbleBundleClient:
                 f"per_page must be between 1 and {_MAX_LIBRARY_PER_PAGE}, got {per_page}"
             )
 
+        library_kind = LibraryKind.coerce(kind)
         sort_order = LibrarySort.coerce(sort)
         path = "home/library"
+        url = self.absolute_url(path)
+        text = str(query or "")
+
+        bundles: tuple[LibraryItem, ...] = ()
+        if library_kind is not LibraryKind.PURCHASED:
+            bundles = _matching_bundles(self.library_bundles(), text)
+
+        if library_kind is LibraryKind.BUNDLE:
+            entries = {item.key: item for item in bundles}
+            return Library(
+                query=text,
+                page=1,
+                pages=1,
+                total=len(entries),
+                per_page=len(entries),
+                sort=sort_order.value,
+                kind=library_kind.value,
+                entries=ProductCollection(entries),
+                bundles=bundles,
+                url=url,
+                _client=self,
+            )
+
         fields: list[tuple[str, str]] = [
             ("_1_requestId", "1"),
-            ("_1_query", str(query)),
+            ("_1_query", text),
             ("_1_sort", sort_order.value),
             ("_1_cursor", str((page_number - 1) * page_size)),
             ("_1_page", str(page_number)),
@@ -918,20 +983,85 @@ class HumbleBundleClient:
                 f"{block.get('error') or 'unknown error'}"
             )
 
-        return Library.from_block(
+        library = Library.from_block(
             block,
-            query=str(query),
+            query=text,
             page=page_number,
             per_page=page_size,
             sort=sort_order.value,
-            url=self.absolute_url(path),
+            kind=library_kind.value,
+            bundles=bundles,
+            url=url,
             client=self,
         )
+        if library_kind is not LibraryKind.BOTH:
+            return library
+
+        # The Bundles tab is not paginated, so the entries belong to page 1;
+        # the total still counts them so every page reports the same library.
+        total = library.total + len(bundles)
+        if page_number != 1 or not bundles:
+            return replace(library, total=total)
+
+        merged: dict[str, LibraryItem] = dict(library.entries)
+        for item in bundles:
+            merged.setdefault(item.key, item)
+        return replace(library, entries=ProductCollection(merged), total=total)
+
+    def library_bundles(self, *, refresh: bool = False) -> tuple[LibraryItem, ...]:
+        """Return the bundle entries the library page lists in its Bundles tab.
+
+        That tab is rendered from the page payload rather than from the filter
+        action, so this reads ``home/library`` and caches the result for the
+        client's lifetime.
+
+        Args:
+            refresh: Read the page again instead of using the cached list.
+
+        Returns:
+            The bundle entries, in the order the site lists them. An account
+            with no bundles gets an empty tuple.
+
+        Raises:
+            AuthenticationError: When the client has no signed-in session.
+            FetchError: If a request fails.
+
+        Example:
+            >>> for bundle in HumbleBundleClient(auth=auth).library_bundles():  # doctest: +SKIP
+            ...     print(bundle.title)
+        """
+        self._require_session()
+        if self._bundles is not None and not refresh:
+            return self._bundles
+
+        try:
+            rows = self._rows("home/library")
+        except PageDataError as exc:
+            # A page with no bundle list (for example an older shape, or a
+            # transport that returns no flight payload) is not an error here:
+            # the purchased listing still works, so treat it as "no bundles".
+            logger.debug("the library page carried no bundle list: %s", exc)
+            self._bundles = ()
+            return self._bundles
+
+        block = library_page_block(rows) or {}
+        items: list[LibraryItem] = []
+        for entry in block.get("bundleItems") or ():
+            if not isinstance(entry, Mapping):
+                continue
+            item = LibraryItem.from_payload(entry)
+            if item is not None:
+                items.append(item)
+
+        self._bundles = tuple(items)
+        return self._bundles
 
     def library_item(self, item_or_id: LibraryItem | str) -> LibraryItem:
         """Return one owned item, including its keys and downloadable files.
 
         Library listings omit the file list, so this reads the item's own page.
+        Products live under ``home/library/content/<id>``; a bundle entry is
+        served from ``home/library/<id>``, so both are tried.
 
         Args:
             item_or_id: A :class:`humblebundle.LibraryItem`, an item id, a
@@ -949,14 +1079,29 @@ class HumbleBundleClient:
         """
         self._require_session()
         target = self._library_target(item_or_id)
-        rows = self._rows(f"home/library/content/{target}")
-        payload = library_item_block(rows)["userLibraryItem"]
-        item = LibraryItem.from_payload(payload, key=target)
-        if item is None:
-            raise LibraryItemNotFoundError(
-                f"the page for library item {target} carried no item data"
-            )
-        return item
+
+        failures: list[str] = []
+        for path in (f"home/library/content/{target}", f"home/library/{target}"):
+            try:
+                rows = self._rows(path)
+            except FetchError as exc:
+                if exc.status_code == 404:
+                    failures.append(path)
+                    continue
+                raise
+            try:
+                payload = library_item_block(rows)["userLibraryItem"]
+            except LibraryItemNotFoundError:
+                failures.append(path)
+                continue
+            item = LibraryItem.from_payload(payload, key=target)
+            if item is not None:
+                return item
+            failures.append(path)
+
+        raise LibraryItemNotFoundError(
+            f"the page for library item {target} carried no item data (tried {', '.join(failures)})"
+        )
 
     def _library_target(self, item_or_id: LibraryItem | str) -> str:
         """Resolve an item, id, URL or title to the id of a library page."""
@@ -995,8 +1140,14 @@ class HumbleBundleClient:
         if not wanted:
             return None
 
+        # Bundles are listed outside the paged action, so check them first:
+        # their titles never appear in a purchased listing.
+        for bundle in self.library_bundles():
+            if (bundle.title or "").strip().casefold() == wanted:
+                return bundle.key
+
         seen: dict[str, str] = {}
-        page = self.library(query=name, per_page=_MAX_LIBRARY_PER_PAGE)
+        page = self.library(query=name, per_page=_MAX_LIBRARY_PER_PAGE, kind=LibraryKind.PURCHASED)
         walked = 0
         while True:
             for item in page.values():
@@ -1728,6 +1879,7 @@ class AsyncHumbleBundleClient:
         query: str = "",
         hide_revealed: bool = False,
         hide_expired: bool = False,
+        kind: LibraryKind | str | None = None,
     ) -> Library:
         """Asynchronous version of :meth:`HumbleBundleClient.library`."""
         return await asyncio.to_thread(
@@ -1738,7 +1890,12 @@ class AsyncHumbleBundleClient:
             query=query,
             hide_revealed=hide_revealed,
             hide_expired=hide_expired,
+            kind=kind,
         )
+
+    async def library_bundles(self, *, refresh: bool = False) -> tuple[LibraryItem, ...]:
+        """Asynchronous version of :meth:`HumbleBundleClient.library_bundles`."""
+        return await asyncio.to_thread(self._client.library_bundles, refresh=refresh)
 
     async def library_item(self, item_or_id: LibraryItem | str) -> LibraryItem:
         """Asynchronous version of :meth:`HumbleBundleClient.library_item`."""

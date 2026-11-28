@@ -57,6 +57,7 @@ __all__ = [
     "LibraryDownload",
     "LibraryItem",
     "LibraryKey",
+    "LibraryKind",
     "LibrarySort",
     "Money",
     "Order",
@@ -103,6 +104,26 @@ _LIBRARY_SORT_ALIASES = {
     "z-a": "zToA",
     "za": "zToA",
     "reverse": "zToA",
+}
+
+#: Aliases accepted by :meth:`LibraryKind.coerce`.
+_LIBRARY_KIND_ALIASES = {
+    "": "both",
+    "both": "both",
+    "all": "both",
+    "everything": "both",
+    "any": "both",
+    "none": "both",
+    "purchased": "purchased",
+    "purchase": "purchased",
+    "purchases": "purchased",
+    "item": "purchased",
+    "items": "purchased",
+    "individual": "purchased",
+    "bundle": "bundle",
+    "bundles": "bundle",
+    "group": "bundle",
+    "groups": "bundle",
 }
 
 #: Aliases accepted by :meth:`OrderSort.coerce`.
@@ -2053,6 +2074,60 @@ class LibrarySort(str, Enum):
         )
 
 
+class LibraryKind(str, Enum):
+    """Which entries :meth:`HumbleBundleClient.library` returns.
+
+    The library page keeps two separate lists:
+
+    * **Purchased** -- one entry per product the account owns, paginated and
+      searchable;
+    * **Bundles** -- one entry per bundle the account bought, listed without
+      paging.
+
+    ``kind`` selects one of them, or merges both (the default)::
+
+        >>> LibraryKind.coerce(None).value
+        'both'
+        >>> LibraryKind.coerce("bundles").value
+        'bundle'
+        >>> LibraryKind.coerce("purchases").value
+        'purchased'
+    """
+
+    BOTH = "both"
+    PURCHASED = "purchased"
+    BUNDLE = "bundle"
+
+    @classmethod
+    def coerce(cls, value: LibraryKind | str | None) -> LibraryKind:
+        """Return ``value`` as a :class:`LibraryKind` (``None`` means both).
+
+        Args:
+            value: A :class:`LibraryKind`, a value such as ``"purchased"``, an
+                alias such as ``"bundles"`` or ``"none"``, or ``None``.
+
+        Returns:
+            The matching kind. ``None`` and ``"none"`` both mean
+            :attr:`BOTH`, so leaving the filter off lists everything.
+
+        Raises:
+            ValueError: If the value is not a known kind.
+        """
+        if value is None:
+            return cls.BOTH
+        if isinstance(value, cls):
+            return value
+
+        text = str(value).strip().lower()
+        canonical = _LIBRARY_KIND_ALIASES.get(text)
+        if canonical is not None:
+            return cls(canonical)
+        raise ValueError(
+            f"unknown library kind {value!r}; expected one of "
+            f"{', '.join(member.value for member in cls)}"
+        )
+
+
 class OrderSort(str, Enum):
     """How :meth:`HumbleBundleClient.orders` orders the result.
 
@@ -2681,13 +2756,26 @@ class LibraryItem(Product):
         )
 
     @property
+    def is_group(self) -> bool:
+        """Whether this entry groups other entries rather than being one.
+
+        A bundle the account bought is listed as an ``entitlement-group``: it
+        carries the bundle itself, while the products inside it are listed
+        separately.
+        """
+        return (self.item_type or "").strip().casefold() == "entitlement-group"
+
+    @property
     def is_bundle(self) -> bool:
         """Whether this entry is a bundle rather than a single product.
 
         A bundle purchase lists the products it contains as separate entries,
-        each naming the bundle in :attr:`subtitle`; the bundle itself is the
-        entry whose :attr:`content_type` is ``"bundle"``.
+        each naming the bundle in :attr:`subtitle`; the bundle itself is either
+        the entry whose :attr:`content_type` is ``"bundle"`` (the Bundles tab)
+        or an ``entitlement-group`` row.
         """
+        if self.is_group:
+            return True
         return (self.content_type or "").strip().casefold() == "bundle"
 
     @property
@@ -2740,6 +2828,7 @@ class LibraryItem(Product):
         data["has_keys"] = self.has_keys
         data["has_downloads"] = self.has_downloads
         data["is_bundle"] = self.is_bundle
+        data["is_group"] = self.is_group
         return data
 
     def __repr__(self) -> str:
@@ -2771,7 +2860,9 @@ class Library(Mapping[str, LibraryItem]):
         total: Total number of owned items.
         per_page: Items requested per page.
         sort: Sort order sent to the site.
+        kind: Which entries the page holds, as a :class:`LibraryKind` value.
         entries: Mapping of item id to :class:`LibraryItem`.
+        bundles: Bundle entries listed alongside the page.
         url: URL of the listing request.
         raw: Untouched listing block.
     """
@@ -2782,8 +2873,14 @@ class Library(Mapping[str, LibraryItem]):
     total: int = field(default=0, metadata={"doc": "Total number of owned items."})
     per_page: int = field(default=0, metadata={"doc": "Items requested per page."})
     sort: str | None = field(default=None, metadata={"doc": "Sort order sent to the site."})
+    kind: str | None = field(
+        default=None, metadata={"doc": "Kinds of entry on the page: both, purchased or bundle."}
+    )
     entries: ProductCollection[LibraryItem] = field(
         default_factory=ProductCollection, metadata={"doc": "Item id to LibraryItem mapping."}
+    )
+    bundles: tuple[LibraryItem, ...] = field(
+        default_factory=tuple, metadata={"doc": "Bundle entries listed alongside the page."}
     )
     url: str | None = field(default=None, metadata={"doc": "URL of the listing request."})
     raw: Mapping[str, Any] = field(
@@ -2866,6 +2963,7 @@ class Library(Mapping[str, LibraryItem]):
             per_page=self.per_page or 100,
             sort=self.sort,
             query=self.query,
+            kind=self.kind,
         )
 
     def search(self, query: str) -> Library:
@@ -2882,7 +2980,9 @@ class Library(Mapping[str, LibraryItem]):
             from .client import HumbleBundleClient
 
             client = HumbleBundleClient()
-        return client.library(query=query, per_page=self.per_page or 100, sort=self.sort)
+        return client.library(
+            query=query, per_page=self.per_page or 100, sort=self.sort, kind=self.kind
+        )
 
     def to_dict(self, *, include_raw: bool = False) -> dict[str, Any]:
         """Return the page as a JSON-serialisable dictionary."""
@@ -2893,6 +2993,7 @@ class Library(Mapping[str, LibraryItem]):
             "total": self.total,
             "per_page": self.per_page,
             "sort": self.sort,
+            "kind": self.kind,
             "items": self.entries.to_dict(include_raw=include_raw),
         }
         if include_raw and self.raw:
@@ -2908,6 +3009,8 @@ class Library(Mapping[str, LibraryItem]):
         page: int = 1,
         per_page: int = 0,
         sort: str | None = None,
+        kind: str | None = None,
+        bundles: tuple[LibraryItem, ...] = (),
         url: str | None = None,
         client: Any = None,
     ) -> Library:
@@ -2930,7 +3033,9 @@ class Library(Mapping[str, LibraryItem]):
             total=_opt_int(pagination.get("totalDocs")) or len(items),
             per_page=per_page,
             sort=sort or None,
+            kind=kind or None,
             entries=ProductCollection(items),
+            bundles=bundles,
             url=url,
             raw=block,
             _client=client,
@@ -3727,6 +3832,7 @@ def describe_models() -> dict[str, Any]:
         "categories": [member.value for member in Category],
         "store_sorts": [member.value for member in StoreSort],
         "library_sorts": [member.value for member in LibrarySort],
+        "library_kinds": [member.value for member in LibraryKind],
         "order_sorts": [member.value for member in OrderSort],
         "models": {
             "Account": describe(Account),

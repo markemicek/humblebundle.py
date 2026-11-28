@@ -164,6 +164,7 @@ from .get import (
     download_manifest,
     items,
     library,
+    library_bundles,
     library_item,
     order,
     orders,
@@ -194,6 +195,7 @@ from .models import (
     LibraryDownload,
     LibraryItem,
     LibraryKey,
+    LibraryKind,
     LibrarySort,
     Money,
     Order,
@@ -217,7 +219,7 @@ from .models import (
     describe_models,
 )
 
-__version__ = "2.1.2"
+__version__ = "2.1.3"
 
 __all__ = [
     "AUTH_BASE_URL",
@@ -262,6 +264,7 @@ __all__ = [
     "LibraryItem",
     "LibraryItemNotFoundError",
     "LibraryKey",
+    "LibraryKind",
     "LibrarySort",
     "MemorySessionStore",
     "Money",
@@ -308,6 +311,7 @@ __all__ = [
     "get_logger",
     "items",
     "library",
+    "library_bundles",
     "library_item",
     "order",
     "orders",

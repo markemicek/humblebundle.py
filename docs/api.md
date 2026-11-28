@@ -43,7 +43,8 @@ bundles on first use and cached for the client's lifetime.
 | `store_search(query="", **options)` | `StoreSearch` | one request, plus one when discovering the search action |
 | `wallet()` | `Wallet` | one request |
 | `account()` | `Account` (with its `Wallet`) | one request, or two when the balance is available |
-| `library(**options)` | `Library` | one request |
+| `library(**options)` | `Library` | one request for purchases, one for the bundle list |
+| `library_bundles(*, refresh=False)` | `tuple[LibraryItem, ...]` | one request (cached after the first; `refresh=True` re-reads) |
 | `library_item(item_or_id)` | `LibraryItem` (keys and files populated) | one request, plus a library lookup when a title is given |
 | `download_manifest(item_or_id, *, download_key=None, platform=None)` | `DownloadManifest` | one POST, plus the item page when a string is given |
 | `download(item_or_id, destination, **options)` | `DownloadReport` | the manifest request, then one request per file |
@@ -65,6 +66,7 @@ library = client.library(
     query="soundtrack",         # server-side title filter
     hide_revealed=False,
     hide_expired=False,
+    kind=LibraryKind.BUNDLE,    # or "bundle"; None/"both" keeps everything
 )
 orders = client.orders(OrderSort.TOTAL, page=2)
 manifest = client.download_manifest("Project Winter Soundtrack", platform="audio")
@@ -276,11 +278,21 @@ A `Mapping[str, LibraryItem]` with the request's own metadata:
 | Member | Description |
 | --- | --- |
 | `query`, `page`, `pages`, `total`, `per_page`, `sort` | what was asked for |
+| `kind` | which entries the page holds: `"both"`, `"purchased"` or `"bundle"` |
 | `entries` | `ProductCollection[LibraryItem]` |
+| `bundles` | the bundle entries listed alongside the page, whatever `kind` was |
 | `first`, `titles` | convenience accessors |
 | `has_next`, `has_previous`, `next_page()`, `previous_page()` | pagination; both raise `ValueError` at the edge |
 | `search(query)` | a new `Library` for a server-side title filter |
-| `to_dict(include_raw=False)` | `{query, page, pages, total, per_page, sort, items}` |
+| `to_dict(include_raw=False)` | `{query, page, pages, total, per_page, sort, kind, items}` |
+
+The library page keeps two lists and `library()` can serve either one. The
+**Purchased** tab is paginated and searchable, so it comes from a server action;
+the **Bundles** tab is rendered into the page payload, is not paginated and has
+no search box. `kind` therefore also decides how many requests are made:
+`"purchased"` posts the action, `"bundle"` reads the page payload, and `"both"`
+(the default) does both, adding the bundles to page 1 and counting them in
+`total`, because `library.total` should be the size of the whole library.
 
 ### `LibraryItem`
 
@@ -299,13 +311,16 @@ from humblebundle import HumbleBundleClient
 library = HumbleBundleClient(auth=auth).library(per_page=500)
 bundles = [item for item in library.values() if item.is_bundle]
 members = [item for item in library.values() if "Humble LEGO" in (item.subtitle or "")]
+
+only_bundles = HumbleBundleClient(auth=auth).library(kind="bundle")
 ```
 
 Extra members:
 
 | Member | Description |
 | --- | --- |
-| `is_bundle` | whether this entry *is* a bundle (`content_type == "bundle"`) |
+| `is_bundle` | whether this entry *is* a bundle (`entitlement-group` row or `content_type == "bundle"`) |
+| `is_group` | whether this entry groups others rather than being one |
 | `has_keys` | whether the item carries a product key |
 | `has_downloads` | whether it carries files |
 | `files` | every `DownloadFile` of every download group, in page order |
@@ -387,13 +402,16 @@ A product inside an order: `quantity`, `price` (unit), `total_price` (line),
 `product_slug`, `product_id`, `category`, `store_url`, plus the usual `Product`
 fields.
 
-### `LibrarySort` and `OrderSort`
+### `LibraryKind`, `LibrarySort` and `OrderSort`
 
-`str` enums. `LibrarySort`: `MOST_RECENT = "mostRecent"`,
+`str` enums. `LibraryKind`: `BOTH = "both"` (the default), `PURCHASED =
+"purchased"`, `BUNDLE = "bundle"`. `LibrarySort`: `MOST_RECENT = "mostRecent"`,
 `TITLE_A_TO_Z = "aToZ"`, `TITLE_Z_TO_A = "zToA"`. `OrderSort`:
 `NEWEST = "newest"`, `OLDEST = "oldest"`, `TOTAL`, `STATUS`, `NUMBER`.
-Both have `coerce(value)` that accepts the enum, its values, aliases (`"a-z"`,
-`"title"`, `"date"`, `"price"`, ...) and `None` (the default). The site sorts
+All have `coerce(value)` that accepts the enum, its values, aliases (`"a-z"`,
+`"title"`, `"date"`, `"price"`, `"purchases"`, `"bundles"`, `"none"`, ...) and
+`None` (the default). `LibraryKind.coerce(None)` is `BOTH`, so leaving the filter
+off lists everything: a filter nobody asked for would be a bug. The site sorts
 the library server-side but not the order history, so `orders()` sorts the page
 locally.
 
@@ -463,6 +481,7 @@ case-insensitively and raises `DownloadError` when nothing matched.
 | `wallet()` | same, for the store credit balance |
 | `account()` | same, for the signed-in profile |
 | `library(**options)` | same, for one page of the library |
+| `library_bundles(*, refresh=False)` | same, for the bundle entries of the library |
 | `library_item(item_or_id)` | same, for one owned item with its keys and files |
 | `download_manifest(item_or_id, **options)` | same, for the signed download URLs |
 | `download(item_or_id, destination, **options)` | same, for writing an item's files to disk |
